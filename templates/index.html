@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+
+{% block title %}Ana Sayfa - Duyuru Takip Sistemi{% endblock %}
+
+{% block content %}
+<div class="row">
+    <!-- Ana İçerik -->
+    <div class="col-lg-8">
+        <!-- Hoş Geldiniz Kartı -->
+        <div class="card mb-4 bg-gradient-primary text-white">
+            <div class="card-body">
+                <div class="row align-items-center">
+                    <div class="col">
+                        <h2 class="card-title mb-2">
+                            <i class="fas fa-bullhorn me-2"></i>
+                            Duyuru Takip Sistemi
+                        </h2>
+                        <p class="card-text mb-0">
+                            Kampüs duyurularını anlık olarak takip edin. Discord bot ile otomatik bildirimler alın.
+                        </p>
+                    </div>
+                    <div class="col-auto">
+                        <i class="fas fa-university fa-3x opacity-75"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Son Duyurular -->
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0">
+                    <i class="fas fa-newspaper me-2"></i>
+                    Son Duyurular
+                </h5>
+                <a href="{{ url_for('duyurular') }}" class="btn btn-outline-primary btn-sm">
+                    <i class="fas fa-list me-1"></i>Tümünü Gör
+                </a>
+            </div>
+            <div class="card-body">
+                {% if duyurular %}
+                    <div class="row">
+                        {% for duyuru in duyurular %}
+                        <div class="col-md-6 mb-3">
+                            <div class="card h-100 shadow-sm">
+                                <div class="card-body">
+                                    <div class="d-flex justify-content-between align-items-start mb-2">
+                                        <span class="badge bg-primary">{{ duyuru.kategori or 'Genel' }}</span>
+                                        <small class="text-muted">
+                                            <i class="fas fa-clock me-1"></i>
+                                            {{ duyuru.tarih.strftime('%d.%m.%Y') }}
+                                        </small>
+                                    </div>
+                                    
+                                    <h6 class="card-title">{{ duyuru.baslik[:50] }}{% if duyuru.baslik|length > 50 %}...{% endif %}</h6>
+                                    
+                                    <p class="card-text small text-muted">
+                                        {{ duyuru.icerik[:100] }}{% if duyuru.icerik|length > 100 %}...{% endif %}
+                                    </p>
+                                    
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        {% if duyuru.url %}
+                                        <a href="{{ duyuru.url }}" target="_blank" class="btn btn-outline-success btn-sm">
+                                            <i class="fas fa-external-link-alt me-1"></i>Kaynak
+                                        </a>
+                                        {% else %}
+                                        <span></span>
+                                        {% endif %}
+                                        
+                                        <small class="text-muted">
+                                            <i class="fas fa-eye me-1"></i>ID: {{ duyuru.id }}
+                                        </small>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <div class="text-center py-4">
+                        <i class="fas fa-inbox fa-3x text-muted mb-3"></i>
+                        <h5 class="text-muted">Henüz duyuru bulunmuyor</h5>
+                        <p class="text-muted">Yeni duyurular eklendiğinde burada görünecektir.</p>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Yan Panel -->
+    <div class="col-lg-4">
+        <!-- Hızlı İstatistikler -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h6 class="mb-0">
+                    <i class="fas fa-chart-bar me-2"></i>
+                    Hızlı İstatistikler
+                </h6>
+            </div>
+            <div class="card-body">
+                <div class="row text-center">
+                    <div class="col-6">
+                        <div class="border-end">
+                            <h4 class="text-primary mb-0" id="toplam-duyuru">{{ duyurular|length }}</h4>
+                            <small class="text-muted">Toplam Duyuru</small>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <h4 class="text-success mb-0" id="bugun-duyuru">-</h4>
+                        <small class="text-muted">Bugünkü</small>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Discord Bot Durumu -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h6 class="mb-0">
+                    <i class="fab fa-discord me-2"></i>
+                    Discord Bot
+                </h6>
+            </div>
+            <div class="card-body">
+                <div class="d-flex align-items-center mb-3">
+                    <div class="flex-shrink-0">
+                        <div class="bg-success rounded-circle" style="width: 12px; height: 12px;"></div>
+                    </div>
+                    <div class="flex-grow-1 ms-2">
+                        <h6 class="mb-1">Bot Aktif</h6>
+                        <small class="text-muted">Duyurular otomatik olarak paylaşılıyor</small>
+                    </div>
+                </div>
+                
+                <button class="btn btn-outline-primary btn-sm w-100" onclick="manuelScrape()">
+                    <i class="fas fa-sync-alt me-1"></i>
+                    Manuel Duyuru Çek
+                </button>
+            </div>
+        </div>
+
+        <!-- Duyuru Kategorileri -->
+        <div class="card">
+            <div class="card-header">
+                <h6 class="mb-0">
+                    <i class="fas fa-tags me-2"></i>
+                    Kategoriler
+                </h6>
+            </div>
+            <div class="card-body">
+                <div class="d-grid gap-2">
+                    <a href="{{ url_for('duyurular') }}?kategori=Akademik" class="btn btn-outline-secondary btn-sm">
+                        📚 Akademik
+                    </a>
+                    <a href="{{ url_for('duyurular') }}?kategori=İdari" class="btn btn-outline-secondary btn-sm">
+                        🏢 İdari
+                    </a>
+                    <a href="{{ url_for('duyurular') }}?kategori=Sosyal" class="btn btn-outline-secondary btn-sm">
+                        🎉 Sosyal
+                    </a>
+                    <a href="{{ url_for('duyurular') }}?kategori=Genel" class="btn btn-outline-secondary btn-sm">
+                        📢 Genel
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function manuelScrape() {
+    const btn = event.target;
+    const originalText = btn.innerHTML;
+    
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Çekiliyor...';
+    btn.disabled = true;
+    
+    fetch('/api/scrape/manual')
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                showAlert('success', `✅ ${data.mesaj}`);
+                setTimeout(() => location.reload(), 2000);
+            } else {
+                showAlert('danger', `❌ ${data.mesaj}`);
+            }
+        })
+        .catch(error => {
+            showAlert('danger', '❌ Bağlantı hatası oluştu');
+        })
+        .finally(() => {
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+        });
+}
+
+function showAlert(type, message) {
+    const alertDiv = document.createElement('div');
+    alertDiv.className = `alert alert-${type} alert-dismissible fade show`;
+    alertDiv.innerHTML = `
+        ${message}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    `;
+    
+    const container = document.querySelector('.container');
+    container.insertBefore(alertDiv, container.firstChild);
+    
+    setTimeout(() => {
+        if (alertDiv.parentNode) {
+            alertDiv.remove();
+        }
+    }, 5000);
+}
+
+// Sayfa yüklendiğinde istatistikleri güncelle
+document.addEventListener('DOMContentLoaded', function() {
+    // Burada AJAX ile güncel istatistikleri çekebiliriz
+});
+</script>
+{% endblock %}

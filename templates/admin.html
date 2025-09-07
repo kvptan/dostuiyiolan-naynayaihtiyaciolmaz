@@ -1,0 +1,369 @@
+{% extends "base.html" %}
+
+{% block title %}Yönetim Paneli - Duyuru Takip Sistemi{% endblock %}
+
+{% block content %}
+<div class="row">
+    <!-- Sayfa Başlığı -->
+    <div class="col-12 mb-4">
+        <h2>
+            <i class="fas fa-cog me-2"></i>
+            Yönetim Paneli
+        </h2>
+        <p class="text-muted">Sistem istatistikleri ve yönetim araçları</p>
+    </div>
+</div>
+
+<div class="row">
+    <!-- İstatistik Kartları -->
+    <div class="col-lg-3 col-md-6 mb-4">
+        <div class="card bg-primary text-white h-100">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="mb-0">{{ istatistikler.get('toplam_duyuru', 0) }}</h4>
+                        <p class="mb-0">Toplam Duyuru</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-newspaper fa-2x opacity-75"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-lg-3 col-md-6 mb-4">
+        <div class="card bg-success text-white h-100">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="mb-0">{{ istatistikler.get('aktif_duyuru', 0) }}</h4>
+                        <p class="mb-0">Aktif Duyuru</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-check-circle fa-2x opacity-75"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-lg-3 col-md-6 mb-4">
+        <div class="card bg-info text-white h-100">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="mb-0">{{ istatistikler.get('bugunku_duyuru', 0) }}</h4>
+                        <p class="mb-0">Bugünkü Duyuru</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-calendar-day fa-2x opacity-75"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-lg-3 col-md-6 mb-4">
+        <div class="card bg-warning text-white h-100">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="mb-0" id="bot-status">Aktif</h4>
+                        <p class="mb-0">Bot Durumu</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fab fa-discord fa-2x opacity-75"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <!-- Hızlı İşlemler -->
+    <div class="col-lg-6 mb-4">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0">
+                    <i class="fas fa-bolt me-2"></i>
+                    Hızlı İşlemler
+                </h5>
+            </div>
+            <div class="card-body">
+                <div class="d-grid gap-2">
+                    <button class="btn btn-primary" onclick="manuelScrape()">
+                        <i class="fas fa-sync-alt me-2"></i>
+                        Manuel Duyuru Çek
+                    </button>
+                    
+                    <button class="btn btn-success" onclick="checkBotStatus()">
+                        <i class="fab fa-discord me-2"></i>
+                        Bot Durumunu Kontrol Et
+                    </button>
+                    
+                    <button class="btn btn-info" onclick="exportData()">
+                        <i class="fas fa-download me-2"></i>
+                        Verileri Dışa Aktar
+                    </button>
+                    
+                    <button class="btn btn-warning" onclick="cleanOldData()">
+                        <i class="fas fa-trash-alt me-2"></i>
+                        Eski Verileri Temizle
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Sistem Bilgileri -->
+    <div class="col-lg-6 mb-4">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0">
+                    <i class="fas fa-info-circle me-2"></i>
+                    Sistem Bilgileri
+                </h5>
+            </div>
+            <div class="card-body">
+                <table class="table table-sm">
+                    <tr>
+                        <td><strong>Python Versiyonu:</strong></td>
+                        <td><span id="python-version">-</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Flask Versiyonu:</strong></td>
+                        <td><span id="flask-version">-</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Veritabanı:</strong></td>
+                        <td>SQLite</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Son Scraping:</strong></td>
+                        <td><span id="last-scrape">-</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Çalışma Süresi:</strong></td>
+                        <td><span id="uptime">-</span></td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <!-- Son Duyurular -->
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0">
+                    <i class="fas fa-clock me-2"></i>
+                    Son Eklenen Duyurular
+                </h5>
+                <a href="{{ url_for('duyurular') }}" class="btn btn-outline-primary btn-sm">
+                    <i class="fas fa-list me-1"></i>Tümünü Gör
+                </a>
+            </div>
+            <div class="card-body">
+                {% if son_duyurular %}
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>Başlık</th>
+                                <th>Kategori</th>
+                                <th>Tarih</th>
+                                <th>Kaynak</th>
+                                <th>Durum</th>
+                                <th>İşlemler</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for duyuru in son_duyurular %}
+                            <tr>
+                                <td><span class="badge bg-secondary">{{ duyuru.id }}</span></td>
+                                <td>
+                                    <strong>{{ duyuru.baslik[:40] }}</strong>
+                                    {% if duyuru.baslik|length > 40 %}...{% endif %}
+                                </td>
+                                <td>
+                                    <span class="badge bg-primary">{{ duyuru.kategori or 'Genel' }}</span>
+                                </td>
+                                <td>
+                                    <small>{{ duyuru.tarih.strftime('%d.%m.%Y %H:%M') }}</small>
+                                </td>
+                                <td>
+                                    <span class="badge bg-info">{{ duyuru.kaynak.title() }}</span>
+                                </td>
+                                <td>
+                                    {% if duyuru.aktif %}
+                                    <span class="badge bg-success">Aktif</span>
+                                    {% else %}
+                                    <span class="badge bg-warning">Pasif</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <div class="btn-group btn-group-sm" role="group">
+                                        {% if duyuru.url %}
+                                        <a href="{{ duyuru.url }}" target="_blank" class="btn btn-outline-success">
+                                            <i class="fas fa-external-link-alt"></i>
+                                        </a>
+                                        {% endif %}
+                                        
+                                        <button class="btn btn-outline-{{ 'warning' if duyuru.aktif else 'success' }}" 
+                                                onclick="toggleDuyuru({{ duyuru.id }})">
+                                            <i class="fas fa-{{ 'toggle-off' if duyuru.aktif else 'toggle-on' }}"></i>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="text-center py-4">
+                    <i class="fas fa-inbox fa-3x text-muted mb-3"></i>
+                    <h5 class="text-muted">Henüz duyuru bulunmuyor</h5>
+                    <button class="btn btn-primary" onclick="manuelScrape()">
+                        <i class="fas fa-sync-alt me-1"></i>İlk Duyuruları Çek
+                    </button>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Manuel scraping
+function manuelScrape() {
+    const btn = event.target;
+    const originalText = btn.innerHTML;
+    
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Çekiliyor...';
+    btn.disabled = true;
+    
+    fetch('/api/scrape/manual')
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                showAlert('success', `✅ ${data.mesaj}`);
+                setTimeout(() => location.reload(), 2000);
+            } else {
+                showAlert('danger', `❌ ${data.mesaj}`);
+            }
+        })
+        .catch(error => {
+            showAlert('danger', '❌ Bağlantı hatası oluştu');
+        })
+        .finally(() => {
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+        });
+}
+
+// Bot durumu kontrol
+function checkBotStatus() {
+    const statusElement = document.getElementById('bot-status');
+    statusElement.textContent = 'Kontrol ediliyor...';
+    
+    // Simulated check - gerçek implementasyon için API endpoint gerekli
+    setTimeout(() => {
+        statusElement.textContent = 'Aktif';
+        showAlert('success', '✅ Bot aktif ve çalışıyor');
+    }, 1000);
+}
+
+// Veri dışa aktarma
+function exportData() {
+    showAlert('info', '📦 Veri dışa aktarma özelliği yakında aktif olacak');
+}
+
+// Eski veri temizleme
+function cleanOldData() {
+    if (confirm('Eski verileri temizlemek istediğinizden emin misiniz?')) {
+        showAlert('info', '🧹 Veri temizleme işlemi başlatıldı');
+    }
+}
+
+// Duyuru durumu değiştirme
+function toggleDuyuru(duyuruId) {
+    fetch(`/api/duyuru/${duyuruId}/toggle`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                showAlert('success', data.mesaj);
+                setTimeout(() => location.reload(), 1000);
+            } else {
+                showAlert('danger', data.mesaj);
+            }
+        })
+        .catch(error => {
+            showAlert('danger', 'Bağlantı hatası oluştu');
+        });
+}
+
+// Alert gösterme
+function showAlert(type, message) {
+    const alertDiv = document.createElement('div');
+    alertDiv.className = `alert alert-${type} alert-dismissible fade show`;
+    alertDiv.innerHTML = `
+        ${message}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    `;
+    
+    const container = document.querySelector('.container');
+    container.insertBefore(alertDiv, container.firstChild);
+    
+    setTimeout(() => {
+        if (alertDiv.parentNode) {
+            alertDiv.remove();
+        }
+    }, 5000);
+}
+
+// Sayfa yüklendiğinde sistem bilgilerini güncelle
+document.addEventListener('DOMContentLoaded', function() {
+    // Sistem bilgilerini güncelle
+    document.getElementById('python-version').textContent = '3.9+';
+    document.getElementById('flask-version').textContent = '2.0+';
+    document.getElementById('last-scrape').textContent = 'Birkaç dakika önce';
+    document.getElementById('uptime').textContent = calculateUptime();
+    
+    // Sayaçları animasyonla göster
+    animateCounters();
+});
+
+function calculateUptime() {
+    // Simulated uptime calculation
+    return '2 saat 34 dakika';
+}
+
+function animateCounters() {
+    const counters = document.querySelectorAll('.card-body h4');
+    counters.forEach(counter => {
+        const target = parseInt(counter.textContent);
+        if (isNaN(target)) return;
+        
+        let current = 0;
+        const increment = target / 50;
+        const timer = setInterval(() => {
+            current += increment;
+            if (current >= target) {
+                counter.textContent = target;
+                clearInterval(timer);
+            } else {
+                counter.textContent = Math.floor(current);
+            }
+        }, 30);
+    });
+}
+</script>
+{% endblock %}

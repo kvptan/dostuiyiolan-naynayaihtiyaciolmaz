@@ -1,0 +1,335 @@
+{% extends "base.html" %}
+
+{% block title %}Ayarlar - Duyuru Takip Sistemi{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-8 mx-auto">
+        <!-- Sayfa Başlığı -->
+        <div class="mb-4">
+            <h2>
+                <i class="fas fa-sliders-h me-2"></i>
+                Sistem Ayarları
+            </h2>
+            <p class="text-muted">Bot ve sistem davranışlarını özelleştirin</p>
+        </div>
+
+        <form method="POST" action="{{ url_for('ayarlar_kaydet') }}">
+            <!-- Discord Bot Ayarları -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h5 class="mb-0">
+                        <i class="fab fa-discord me-2"></i>
+                        Discord Bot Ayarları
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="discord_token" class="form-label">Discord Bot Token</label>
+                            <input type="password" class="form-control" id="discord_token" name="discord_token" 
+                                   value="{{ ayarlar.get('discord_token', '') }}" 
+                                   placeholder="Bot token'ınızı girin">
+                            <div class="form-text">Bot'unuzun Discord token'ı</div>
+                        </div>
+                        
+                        <div class="col-md-6 mb-3">
+                            <label for="announcement_channel_id" class="form-label">Duyuru Kanal ID</label>
+                            <input type="text" class="form-control" id="announcement_channel_id" name="announcement_channel_id" 
+                                   value="{{ ayarlar.get('announcement_channel_id', '') }}" 
+                                   placeholder="Kanal ID'sini girin">
+                            <div class="form-text">Duyuruların gönderileceği kanal</div>
+                        </div>
+                    </div>
+                    
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="bot_prefix" class="form-label">Bot Prefix</label>
+                            <input type="text" class="form-control" id="bot_prefix" name="bot_prefix" 
+                                   value="{{ ayarlar.get('bot_prefix', '!') }}" 
+                                   placeholder="!" maxlength="3">
+                            <div class="form-text">Bot komutları için kullanılacak prefix</div>
+                        </div>
+                        
+                        <div class="col-md-6 mb-3">
+                            <label for="admin_users" class="form-label">Admin Kullanıcılar</label>
+                            <input type="text" class="form-control" id="admin_users" name="admin_users" 
+                                   value="{{ ayarlar.get('admin_users', '') }}" 
+                                   placeholder="123456789,987654321">
+                            <div class="form-text">Discord ID'leri virgül ile ayırın</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Web Scraping Ayarları -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h5 class="mb-0">
+                        <i class="fas fa-spider me-2"></i>
+                        Web Scraping Ayarları
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-8 mb-3">
+                            <label for="scrape_url" class="form-label">Web Sitesi URL</label>
+                            <input type="url" class="form-control" id="scrape_url" name="scrape_url" 
+                                   value="{{ ayarlar.get('scrape_url', 'https://antalya.edu.tr/tr/duyurular') }}" 
+                                   placeholder="https://example.com/duyurular">
+                            <div class="form-text">Duyuruların çekileceği web sitesi</div>
+                        </div>
+                        
+                        <div class="col-md-4 mb-3">
+                            <label for="scrape_interval" class="form-label">Çekme Aralığı (dakika)</label>
+                            <input type="number" class="form-control" id="scrape_interval" name="scrape_interval" 
+                                   value="{{ ayarlar.get('scrape_interval', '15') }}" 
+                                   min="5" max="1440">
+                            <div class="form-text">5-1440 dakika arası</div>
+                        </div>
+                    </div>
+                    
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="max_announcements" class="form-label">Maksimum Duyuru Sayısı</label>
+                            <input type="number" class="form-control" id="max_announcements" name="max_announcements" 
+                                   value="{{ ayarlar.get('max_announcements', '20') }}" 
+                                   min="5" max="100">
+                            <div class="form-text">Her çekmede işlenecek maksimum duyuru</div>
+                        </div>
+                        
+                        <div class="col-md-6 mb-3">
+                            <label for="user_agent" class="form-label">User Agent</label>
+                            <input type="text" class="form-control" id="user_agent" name="user_agent" 
+                                   value="{{ ayarlar.get('user_agent', 'Mozilla/5.0 (compatible; DuyuruBot/1.0)') }}" 
+                                   placeholder="User agent string">
+                            <div class="form-text">Web sitesine gönderilecek user agent</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Filtreleme Ayarları -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h5 class="mb-0">
+                        <i class="fas fa-filter me-2"></i>
+                        Duyuru Filtreleme
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="min_title_length" class="form-label">Min. Başlık Uzunluğu</label>
+                            <input type="number" class="form-control" id="min_title_length" name="min_title_length" 
+                                   value="{{ ayarlar.get('min_title_length', '10') }}" 
+                                   min="5" max="100">
+                            <div class="form-text">Başlığın minimum karakter sayısı</div>
+                        </div>
+                        
+                        <div class="col-md-6 mb-3">
+                            <label for="max_title_length" class="form-label">Max. Başlık Uzunluğu</label>
+                            <input type="number" class="form-control" id="max_title_length" name="max_title_length" 
+                                   value="{{ ayarlar.get('max_title_length', '200') }}" 
+                                   min="50" max="500">
+                            <div class="form-text">Başlığın maksimum karakter sayısı</div>
+                        </div>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="blocked_keywords" class="form-label">Yasaklı Kelimeler</label>
+                        <textarea class="form-control" id="blocked_keywords" name="blocked_keywords" rows="3" 
+                                  placeholder="test, deneme, spam">{{ ayarlar.get('blocked_keywords', 'test,deneme,spam') }}</textarea>
+                        <div class="form-text">Bu kelimeleri içeren duyurular filtrelenir (virgül ile ayırın)</div>
+                    </div>
+                    
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="auto_categorize" class="form-label">Otomatik Kategorizasyon</label>
+                            <select class="form-select" id="auto_categorize" name="auto_categorize">
+                                <option value="1" {% if ayarlar.get('auto_categorize', '1') == '1' %}selected{% endif %}>Aktif</option>
+                                <option value="0" {% if ayarlar.get('auto_categorize', '1') == '0' %}selected{% endif %}>Pasif</option>
+                            </select>
+                            <div class="form-text">Duyuruları otomatik olarak kategorize et</div>
+                        </div>
+                        
+                        <div class="col-md-6 mb-3">
+                            <label for="duplicate_check" class="form-label">Tekrar Kontrolü</label>
+                            <select class="form-select" id="duplicate_check" name="duplicate_check">
+                                <option value="1" {% if ayarlar.get('duplicate_check', '1') == '1' %}selected{% endif %}>Aktif</option>
+                                <option value="0" {% if ayarlar.get('duplicate_check', '1') == '0' %}selected{% endif %}>Pasif</option>
+                            </select>
+                            <div class="form-text">Tekrarlayan duyuruları engelle</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bildirim Ayarları -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h5 class="mb-0">
+                        <i class="fas fa-bell me-2"></i>
+                        Bildirim Ayarları
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="notification_webhook" class="form-label">Webhook URL</label>
+                            <input type="url" class="form-control" id="notification_webhook" name="notification_webhook" 
+                                   value="{{ ayarlar.get('notification_webhook', '') }}" 
+                                   placeholder="https://discord.com/api/webhooks/...">
+                            <div class="form-text">Discord webhook URL'si (opsiyonel)</div>
+                        </div>
+                        
+                        <div class="col-md-6 mb-3">
+                            <label for="notification_level" class="form-label">Bildirim Seviyesi</label>
+                            <select class="form-select" id="notification_level" name="notification_level">
+                                <option value="all" {% if ayarlar.get('notification_level', 'all') == 'all' %}selected{% endif %}>Tüm Duyurular</option>
+                                <option value="important" {% if ayarlar.get('notification_level', 'all') == 'important' %}selected{% endif %}>Sadece Önemli</option>
+                                <option value="urgent" {% if ayarlar.get('notification_level', 'all') == 'urgent' %}selected{% endif %}>Sadece Acil</option>
+                                <option value="none" {% if ayarlar.get('notification_level', 'all') == 'none' %}selected{% endif %}>Bildirim Yok</option>
+                            </select>
+                        </div>
+                    </div>
+                    
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" id="send_summary" name="send_summary" 
+                               {% if ayarlar.get('send_summary', '1') == '1' %}checked{% endif %}>
+                        <label class="form-check-label" for="send_summary">
+                            Günlük özet gönder
+                        </label>
+                        <div class="form-text">Her gün saat 18:00'de günlük duyuru özeti gönder</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Veritabanı Ayarları -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h5 class="mb-0">
+                        <i class="fas fa-database me-2"></i>
+                        Veritabanı Ayarları
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="cleanup_days" class="form-label">Veri Temizleme (gün)</label>
+                            <input type="number" class="form-control" id="cleanup_days" name="cleanup_days" 
+                                   value="{{ ayarlar.get('cleanup_days', '90') }}" 
+                                   min="30" max="365">
+                            <div class="form-text">Bu süreden eski veriler silinir</div>
+                        </div>
+                        
+                        <div class="col-md-6 mb-3">
+                            <label for="backup_enabled" class="form-label">Otomatik Yedekleme</label>
+                            <select class="form-select" id="backup_enabled" name="backup_enabled">
+                                <option value="1" {% if ayarlar.get('backup_enabled', '1') == '1' %}selected{% endif %}>Aktif</option>
+                                <option value="0" {% if ayarlar.get('backup_enabled', '1') == '0' %}selected{% endif %}>Pasif</option>
+                            </select>
+                            <div class="form-text">Günlük otomatik veritabanı yedeklemesi</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Kaydet Butonu -->
+            <div class="d-grid gap-2 d-md-flex justify-content-md-end mb-4">
+                <button type="button" class="btn btn-secondary me-md-2" onclick="resetSettings()">
+                    <i class="fas fa-undo me-1"></i>Sıfırla
+                </button>
+                <button type="submit" class="btn btn-primary">
+                    <i class="fas fa-save me-1"></i>Ayarları Kaydet
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function resetSettings() {
+    if (confirm('Tüm ayarları varsayılan değerlere döndürmek istediğinizden emin misiniz?')) {
+        // Varsayılan değerleri ayarla
+        document.getElementById('discord_token').value = '';
+        document.getElementById('announcement_channel_id').value = '';
+        document.getElementById('bot_prefix').value = '!';
+        document.getElementById('admin_users').value = '';
+        document.getElementById('scrape_url').value = 'https://antalya.edu.tr/tr/duyurular';
+        document.getElementById('scrape_interval').value = '15';
+        document.getElementById('max_announcements').value = '20';
+        document.getElementById('user_agent').value = 'Mozilla/5.0 (compatible; DuyuruBot/1.0)';
+        document.getElementById('min_title_length').value = '10';
+        document.getElementById('max_title_length').value = '200';
+        document.getElementById('blocked_keywords').value = 'test,deneme,spam';
+        document.getElementById('auto_categorize').value = '1';
+        document.getElementById('duplicate_check').value = '1';
+        document.getElementById('notification_webhook').value = '';
+        document.getElementById('notification_level').value = 'all';
+        document.getElementById('send_summary').checked = true;
+        document.getElementById('cleanup_days').value = '90';
+        document.getElementById('backup_enabled').value = '1';
+        
+        showAlert('info', '⚙️ Ayarlar varsayılan değerlere döndürüldü');
+    }
+}
+
+function showAlert(type, message) {
+    const alertDiv = document.createElement('div');
+    alertDiv.className = `alert alert-${type} alert-dismissible fade show`;
+    alertDiv.innerHTML = `
+        ${message}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    `;
+    
+    const container = document.querySelector('.container');
+    container.insertBefore(alertDiv, container.firstChild);
+    
+    setTimeout(() => {
+        if (alertDiv.parentNode) {
+            alertDiv.remove();
+        }
+    }, 5000);
+}
+
+// Form validasyonu
+document.querySelector('form').addEventListener('submit', function(e) {
+    const scrapeInterval = parseInt(document.getElementById('scrape_interval').value);
+    const minTitleLength = parseInt(document.getElementById('min_title_length').value);
+    const maxTitleLength = parseInt(document.getElementById('max_title_length').value);
+    
+    // Validasyon kontrolü
+    if (scrapeInterval < 5 || scrapeInterval > 1440) {
+        e.preventDefault();
+        showAlert('danger', '❌ Çekme aralığı 5-1440 dakika arasında olmalıdır');
+        return;
+    }
+    
+    if (minTitleLength >= maxTitleLength) {
+        e.preventDefault();
+        showAlert('danger', '❌ Minimum başlık uzunluğu maksimumdan küçük olmalıdır');
+        return;
+    }
+    
+    showAlert('info', '💾 Ayarlar kaydediliyor...');
+});
+
+// Sayfayı güzel bir şekilde yükle
+document.addEventListener('DOMContentLoaded', function() {
+    const cards = document.querySelectorAll('.card');
+    cards.forEach((card, index) => {
+        card.style.opacity = '0';
+        card.style.transform = 'translateY(20px)';
+        
+        setTimeout(() => {
+            card.style.transition = 'all 0.3s ease';
+            card.style.opacity = '1';
+            card.style.transform = 'translateY(0)';
+        }, index * 100);
+    });
+});
+</script>
+{% endblock %}

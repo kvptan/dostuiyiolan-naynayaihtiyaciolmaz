@@ -1,0 +1,280 @@
+{% extends "base.html" %}
+
+{% block title %}Duyurular - Duyuru Takip Sistemi{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-12">
+        <!-- Sayfa Başlığı -->
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h2>
+                <i class="fas fa-list me-2"></i>
+                Tüm Duyurular
+            </h2>
+            
+            <!-- Filtre Dropdown -->
+            <div class="dropdown">
+                <button class="btn btn-outline-primary dropdown-toggle" type="button" id="kategoriFilter" data-bs-toggle="dropdown">
+                    <i class="fas fa-filter me-1"></i>
+                    {% if secili_kategori %}{{ secili_kategori }}{% else %}Tüm Kategoriler{% endif %}
+                </button>
+                <ul class="dropdown-menu">
+                    <li><a class="dropdown-item" href="{{ url_for('duyurular') }}">
+                        <i class="fas fa-list me-2"></i>Tüm Kategoriler
+                    </a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    {% for kategori in kategoriler %}
+                    <li><a class="dropdown-item" href="{{ url_for('duyurular') }}?kategori={{ kategori }}">
+                        <i class="fas fa-tag me-2"></i>{{ kategori }}
+                    </a></li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </div>
+
+        <!-- Duyuru Listesi -->
+        {% if duyurular and duyurular.items %}
+            <div class="row">
+                {% for duyuru in duyurular.items %}
+                <div class="col-lg-6 mb-4">
+                    <div class="card h-100 shadow-sm duyuru-card" data-id="{{ duyuru.id }}">
+                        <div class="card-body">
+                            <!-- Kategori ve Tarih -->
+                            <div class="d-flex justify-content-between align-items-start mb-3">
+                                <span class="badge bg-primary">{{ duyuru.kategori or 'Genel' }}</span>
+                                <small class="text-muted">
+                                    <i class="fas fa-clock me-1"></i>
+                                    {{ duyuru.tarih.strftime('%d.%m.%Y %H:%M') }}
+                                </small>
+                            </div>
+                            
+                            <!-- Başlık -->
+                            <h5 class="card-title">{{ duyuru.baslik }}</h5>
+                            
+                            <!-- İçerik -->
+                            {% if duyuru.icerik %}
+                            <p class="card-text text-muted">
+                                {{ duyuru.icerik[:150] }}{% if duyuru.icerik|length > 150 %}...{% endif %}
+                            </p>
+                            {% endif %}
+                            
+                            <!-- Alt Bilgiler -->
+                            <div class="row align-items-center">
+                                <div class="col">
+                                    <small class="text-muted">
+                                        <i class="fas fa-hashtag me-1"></i>ID: {{ duyuru.id }}
+                                        <span class="ms-2">
+                                            <i class="fas fa-source me-1"></i>{{ duyuru.kaynak.title() }}
+                                        </span>
+                                    </small>
+                                </div>
+                                <div class="col-auto">
+                                    <div class="btn-group" role="group">
+                                        {% if duyuru.url %}
+                                        <a href="{{ duyuru.url }}" target="_blank" class="btn btn-outline-success btn-sm">
+                                            <i class="fas fa-external-link-alt"></i>
+                                        </a>
+                                        {% endif %}
+                                        
+                                        <button class="btn btn-outline-info btn-sm" onclick="showDuyuruModal({{ duyuru.id }})">
+                                            <i class="fas fa-eye"></i>
+                                        </button>
+                                        
+                                        <button class="btn btn-outline-{{ 'success' if duyuru.aktif else 'warning' }} btn-sm" 
+                                                onclick="toggleDuyuru({{ duyuru.id }})">
+                                            <i class="fas fa-{{ 'toggle-on' if duyuru.aktif else 'toggle-off' }}"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+
+            <!-- Pagination -->
+            {% if duyurular.pages > 1 %}
+            <nav aria-label="Duyuru sayfaları">
+                <ul class="pagination justify-content-center">
+                    {% if duyurular.has_prev %}
+                    <li class="page-item">
+                        <a class="page-link" href="{{ url_for('duyurular', sayfa=duyurular.prev_num, kategori=secili_kategori) }}">
+                            <i class="fas fa-chevron-left"></i> Önceki
+                        </a>
+                    </li>
+                    {% endif %}
+                    
+                    {% for page_num in duyurular.iter_pages() %}
+                        {% if page_num %}
+                            {% if page_num != duyurular.page %}
+                            <li class="page-item">
+                                <a class="page-link" href="{{ url_for('duyurular', sayfa=page_num, kategori=secili_kategori) }}">{{ page_num }}</a>
+                            </li>
+                            {% else %}
+                            <li class="page-item active">
+                                <span class="page-link">{{ page_num }}</span>
+                            </li>
+                            {% endif %}
+                        {% else %}
+                        <li class="page-item disabled">
+                            <span class="page-link">...</span>
+                        </li>
+                        {% endif %}
+                    {% endfor %}
+                    
+                    {% if duyurular.has_next %}
+                    <li class="page-item">
+                        <a class="page-link" href="{{ url_for('duyurular', sayfa=duyurular.next_num, kategori=secili_kategori) }}">
+                            Sonraki <i class="fas fa-chevron-right"></i>
+                        </a>
+                    </li>
+                    {% endif %}
+                </ul>
+            </nav>
+            {% endif %}
+
+        {% else %}
+            <!-- Boş Durum -->
+            <div class="text-center py-5">
+                <i class="fas fa-inbox fa-4x text-muted mb-4"></i>
+                <h4 class="text-muted">
+                    {% if secili_kategori %}
+                        "{{ secili_kategori }}" kategorisinde duyuru bulunamadı
+                    {% else %}
+                        Henüz duyuru bulunmuyor
+                    {% endif %}
+                </h4>
+                <p class="text-muted mb-4">
+                    {% if secili_kategori %}
+                        Farklı bir kategori seçmeyi deneyin veya tüm duyuruları görüntüleyin.
+                    {% else %}
+                        Yeni duyurular eklendiğinde burada görünecektir.
+                    {% endif %}
+                </p>
+                
+                {% if secili_kategori %}
+                <a href="{{ url_for('duyurular') }}" class="btn btn-primary">
+                    <i class="fas fa-list me-1"></i>Tüm Duyuruları Gör
+                </a>
+                {% endif %}
+            </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Duyuru Detay Modal -->
+<div class="modal fade" id="duyuruModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalTitle">Duyuru Detayları</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="modalBody">
+                <div class="text-center">
+                    <div class="spinner-border" role="status">
+                        <span class="visually-hidden">Yükleniyor...</span>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Kapat</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function showDuyuruModal(duyuruId) {
+    const modal = new bootstrap.Modal(document.getElementById('duyuruModal'));
+    const modalBody = document.getElementById('modalBody');
+    const modalTitle = document.getElementById('modalTitle');
+    
+    // Loading state
+    modalBody.innerHTML = `
+        <div class="text-center">
+            <div class="spinner-border" role="status">
+                <span class="visually-hidden">Yükleniyor...</span>
+            </div>
+        </div>
+    `;
+    modalTitle.textContent = 'Duyuru Detayları';
+    
+    modal.show();
+    
+    // TODO: API'den duyuru detaylarını çek
+    setTimeout(() => {
+        modalBody.innerHTML = `
+            <div class="alert alert-info">
+                <i class="fas fa-info-circle me-2"></i>
+                Duyuru detayları ID: ${duyuruId} için yükleniyor...
+            </div>
+        `;
+    }, 500);
+}
+
+function toggleDuyuru(duyuruId) {
+    const card = document.querySelector(`[data-id="${duyuruId}"]`);
+    const btn = card.querySelector('.btn-outline-success, .btn-outline-warning');
+    
+    fetch(`/api/duyuru/${duyuruId}/toggle`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                // Button durumunu güncelle
+                const icon = btn.querySelector('i');
+                if (data.aktif) {
+                    btn.className = 'btn btn-outline-success btn-sm';
+                    icon.className = 'fas fa-toggle-on';
+                } else {
+                    btn.className = 'btn btn-outline-warning btn-sm';
+                    icon.className = 'fas fa-toggle-off';
+                }
+                
+                showAlert('success', data.mesaj);
+            } else {
+                showAlert('danger', data.mesaj);
+            }
+        })
+        .catch(error => {
+            showAlert('danger', 'Bağlantı hatası oluştu');
+        });
+}
+
+function showAlert(type, message) {
+    const alertDiv = document.createElement('div');
+    alertDiv.className = `alert alert-${type} alert-dismissible fade show`;
+    alertDiv.innerHTML = `
+        ${message}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    `;
+    
+    const container = document.querySelector('.container');
+    container.insertBefore(alertDiv, container.firstChild);
+    
+    setTimeout(() => {
+        if (alertDiv.parentNode) {
+            alertDiv.remove();
+        }
+    }, 5000);
+}
+
+// Sayfa yüklenirken animasyon
+document.addEventListener('DOMContentLoaded', function() {
+    const cards = document.querySelectorAll('.duyuru-card');
+    cards.forEach((card, index) => {
+        card.style.opacity = '0';
+        card.style.transform = 'translateY(20px)';
+        
+        setTimeout(() => {
+            card.style.transition = 'all 0.3s ease';
+            card.style.opacity = '1';
+            card.style.transform = 'translateY(0)';
+        }, index * 100);
+    });
+});
+</script>
+{% endblock %}

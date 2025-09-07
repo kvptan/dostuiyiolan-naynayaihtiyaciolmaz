@@ -1,0 +1,2032 @@
+# main.py - Ana Bot Dosyası
+import discord
+from discord.ext import commands, tasks
+import asyncio
+import os
+import json
+import logging
+from datetime import datetime, timezone, timedelta
+import aiohttp
+import sqlite3
+import hashlib
+from typing import Optional, List, Dict
+import re
+from dataclasses import dataclass
+from enum import Enum
+import openai
+from flask import Flask, render_template, request, jsonify, session
+from flask_socketio import SocketIO, emit
+import threading
+import requests
+from bs4 import BeautifulSoup
+import schedule
+import time
+from collections import defaultdict
+import redis
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+import qrcode
+import cv2
+from PIL import Image
+import io
+import base64
+import uuid
+from googletrans import Translator
+import nltk
+from textblob import TextBlob
+from geopy.geocoders import Nominatim
+import pytz
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+import bcrypt
+import jwt
+from functools import wraps
+import matplotlib.pyplot as plt
+import seaborn as sns
+import pandas as pd
+from reportlab.pdfgen import canvas
+from reportlab.lib.pagesizes import letter
+import tempfile
+
+# ===========================================
+# CONFIGURATION & SETUP
+# ===========================================
+
+@dataclass
+class BotConfig:
+    """Bot konfigürasyonu"""
+    discord_token: str
+    openai_api_key: str
+    database_url: str
+    redis_url: str
+    email_host: str
+    email_port: int
+    email_user: str
+    email_password: str
+    website_url: str
+    webhook_url: str
+    admin_users: List[int]
+    
+    @classmethod
+    def from_env(cls):
+        return cls(
+            discord_token=os.getenv('DISCORD_TOKEN'),
+            openai_api_key=os.getenv('OPENAI_API_KEY'),
+            database_url=os.getenv('DATABASE_URL', 'sqlite:///bot.db'),
+            redis_url=os.getenv('REDIS_URL', 'redis://localhost:6379'),
+            email_host=os.getenv('EMAIL_HOST', 'smtp.gmail.com'),
+            email_port=int(os.getenv('EMAIL_PORT', '587')),
+            email_user=os.getenv('EMAIL_USER'),
+            email_password=os.getenv('EMAIL_PASSWORD'),
+            website_url=os.getenv('WEBSITE_URL', 'https://antalya.edu.tr'),
+            webhook_url=os.getenv('WEBHOOK_URL'),
+            admin_users=[int(x) for x in os.getenv('ADMIN_USERS', '').split(',') if x]
+        )
+
+class AnnouncementType(Enum):
+    ACADEMIC = "akademik"
+    SOCIAL = "sosyal"
+    URGENT = "acil"
+    EVENT = "etkinlik"
+    GENERAL = "genel"
+
+class UserRole(Enum):
+    SUPER_ADMIN = "super_admin"
+    ADMIN = "admin"
+    MODERATOR = "moderator"
+    STUDENT = "student"
+    TEACHER = "teacher"
+    GUEST = "guest"
+
+# ===========================================
+# DATABASE MANAGER
+# ===========================================
+
+class DatabaseManager:
+    def __init__(self, db_path: str = "enhanced_bot.db"):
+        self.db_path = db_path
+        self.init_database()
+    
+    def init_database(self):
+        """Veritabanı tablolarını oluştur"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        
+        # Announcements table
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS announcements (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            type TEXT NOT NULL,
+            priority INTEGER DEFAULT 1,
+            author_id INTEGER,
+            channel_id INTEGER,
+            message_id INTEGER,
+            url TEXT,
+            image_url TEXT,
+            scheduled_time TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            is_published BOOLEAN DEFAULT FALSE,
+            view_count INTEGER DEFAULT 0,
+            reaction_count INTEGER DEFAULT 0,
+            tags TEXT,
+            language TEXT DEFAULT 'tr',
+            expires_at TIMESTAMP
+        )
+        ''')
+        
+        # Users table
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY,
+            discord_id INTEGER UNIQUE NOT NULL,
+            username TEXT,
+            email TEXT,
+            student_id TEXT,
+            role TEXT DEFAULT 'student',
+            department TEXT,
+            year INTEGER,
+            preferences TEXT,
+            xp_points INTEGER DEFAULT 0,
+            level INTEGER DEFAULT 1,
+            last_active TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            is_verified BOOLEAN DEFAULT FALSE,
+            notification_settings TEXT
+        )
+        ''')
+        
+        # Events table
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS events (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            description TEXT,
+            event_type TEXT,
+            location TEXT,
+            start_time TIMESTAMP,
+            end_time TIMESTAMP,
+            organizer_id INTEGER,
+            max_participants INTEGER,
+            current_participants INTEGER DEFAULT 0,
+            registration_required BOOLEAN DEFAULT FALSE,
+            tags TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        ''')
+        
+        # Study Groups table
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS study_groups (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            subject TEXT,
+            description TEXT,
+            creator_id INTEGER,
+            max_members INTEGER DEFAULT 10,
+            current_members INTEGER DEFAULT 1,
+            meeting_time TEXT,
+            location TEXT,
+            is_active BOOLEAN DEFAULT TRUE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        ''')
+        
+        # User Activities table
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS user_activities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            activity_type TEXT,
+            activity_data TEXT,
+            xp_earned INTEGER DEFAULT 0,
+            timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        ''')
+        
+        # Settings table
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT,
+            updated_by INTEGER,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        ''')
+        
+        # Analytics table
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS analytics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_type TEXT,
+            event_data TEXT,
+            user_id INTEGER,
+            timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            ip_address TEXT,
+            user_agent TEXT
+        )
+        ''')
+        
+        conn.commit()
+        conn.close()
+    
+    def execute_query(self, query: str, params: tuple = ()):
+        """SQL sorgusu çalıştır"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute(query, params)
+        conn.commit()
+        result = cursor.fetchall()
+        conn.close()
+        return result
+    
+    def get_user(self, discord_id: int):
+        """Kullanıcı bilgilerini getir"""
+        result = self.execute_query(
+            "SELECT * FROM users WHERE discord_id = ?", (discord_id,)
+        )
+        return result[0] if result else None
+    
+    def create_user(self, discord_id: int, username: str, role: str = "student"):
+        """Yeni kullanıcı oluştur"""
+        self.execute_query(
+            """INSERT INTO users (discord_id, username, role) 
+               VALUES (?, ?, ?)""",
+            (discord_id, username, role)
+        )
+    
+    def add_announcement(self, announcement_data: dict):
+        """Yeni duyuru ekle"""
+        self.execute_query(
+            """INSERT INTO announcements 
+               (id, title, content, type, priority, author_id, url, image_url, tags, scheduled_time)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                announcement_data.get('id'),
+                announcement_data.get('title'),
+                announcement_data.get('content'),
+                announcement_data.get('type'),
+                announcement_data.get('priority', 1),
+                announcement_data.get('author_id'),
+                announcement_data.get('url'),
+                announcement_data.get('image_url'),
+                announcement_data.get('tags'),
+                announcement_data.get('scheduled_time')
+            )
+        )
+    
+    def get_announcements(self, limit: int = 50):
+        """Duyuruları getir"""
+        return self.execute_query(
+            "SELECT * FROM announcements ORDER BY created_at DESC LIMIT ?",
+            (limit,)
+        )
+    
+    def add_user_activity(self, user_id: int, activity_type: str, activity_data: str, xp: int = 0):
+        """Kullanıcı aktivitesi ekle"""
+        self.execute_query(
+            "INSERT INTO user_activities (user_id, activity_type, activity_data, xp_earned) VALUES (?, ?, ?, ?)",
+            (user_id, activity_type, activity_data, xp)
+        )
+        
+        # XP güncelle
+        self.execute_query(
+            "UPDATE users SET xp_points = xp_points + ? WHERE discord_id = ?",
+            (xp, user_id)
+        )
+
+# ===========================================
+# AI MANAGER
+# ===========================================
+
+class AIManager:
+    def __init__(self, api_key: str):
+        openai.api_key = api_key
+        self.translator = Translator()
+    
+    async def summarize_text(self, text: str, max_length: int = 200) -> str:
+        """Metni özetle"""
+        try:
+            response = await openai.ChatCompletion.acreate(
+                model="gpt-3.5-turbo",
+                messages=[
+                    {"role": "system", "content": "Sen Türkçe duyuruları özetleyen bir asistansın."},
+                    {"role": "user", "content": f"Bu duyuruyu {max_length} karakter içinde özetle: {text}"}
+                ],
+                max_tokens=100
+            )
+            return response.choices[0].message.content
+        except:
+            return text[:max_length] + "..."
+    
+    async def analyze_sentiment(self, text: str) -> Dict:
+        """Metin duygu analizi"""
+        try:
+            blob = TextBlob(text)
+            polarity = blob.sentiment.polarity
+            subjectivity = blob.sentiment.subjectivity
+            
+            if polarity > 0.1:
+                sentiment = "pozitif"
+            elif polarity < -0.1:
+                sentiment = "negatif"
+            else:
+                sentiment = "nötr"
+            
+            return {
+                "sentiment": sentiment,
+                "polarity": polarity,
+                "subjectivity": subjectivity
+            }
+        except:
+            return {"sentiment": "nötr", "polarity": 0, "subjectivity": 0}
+    
+    async def translate_text(self, text: str, target_lang: str = "en") -> str:
+        """Metni çevir"""
+        try:
+            result = self.translator.translate(text, dest=target_lang)
+            return result.text
+        except:
+            return text
+    
+    async def extract_keywords(self, text: str) -> List[str]:
+        """Metinden anahtar kelimeleri çıkar"""
+        try:
+            blob = TextBlob(text)
+            keywords = []
+            for word, pos in blob.tags:
+                if pos in ['NN', 'NNP', 'NNS'] and len(word) > 3:
+                    keywords.append(word.lower())
+            return list(set(keywords))[:10]
+        except:
+            return []
+    
+    async def generate_response(self, question: str, context: str = "") -> str:
+        """Soru için cevap üret"""
+        try:
+            prompt = f"""
+            Kontext: {context}
+            Soru: {question}
+            
+            Yukarıdaki soruya, verilen kontext bilgilerini kullanarak Türkçe cevap ver.
+            Cevabın dostça, yardımcı ve informatif olsun.
+            """
+            
+            response = await openai.ChatCompletion.acreate(
+                model="gpt-3.5-turbo",
+                messages=[
+                    {"role": "system", "content": "Sen yardımcı bir kampüs asistanısın."},
+                    {"role": "user", "content": prompt}
+                ],
+                max_tokens=200
+            )
+            return response.choices[0].message.content
+        except:
+            return "Üzgünüm, şu anda bu soruya cevap veremiyorum."
+
+# ===========================================
+# WEB SCRAPER
+# ===========================================
+
+class WebScraper:
+    def __init__(self, config: BotConfig):
+        self.config = config
+        self.session = None
+    
+    async def init_session(self):
+        """HTTP session başlat"""
+        self.session = aiohttp.ClientSession()
+    
+    async def close_session(self):
+        """HTTP session kapat"""
+        if self.session:
+            await self.session.close()
+    
+    async def fetch_announcements(self) -> List[Dict]:
+        """Web sitesinden duyuruları çek"""
+        if not self.session:
+            await self.init_session()
+        
+        try:
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+            }
+            
+            async with self.session.get(self.config.website_url, headers=headers) as response:
+                html = await response.text()
+                soup = BeautifulSoup(html, 'html.parser')
+                
+                announcements = []
+                
+                # Duyuru listesini bul
+                content_list = soup.find("ul", class_="contentList")
+                if content_list:
+                    for li in content_list.find_all("li"):
+                        a_tag = li.find("a")
+                        if a_tag and a_tag.get("href"):
+                            title_tag = a_tag.find("h4")
+                            if title_tag:
+                                title = title_tag.get_text(strip=True)
+                                url = self.config.website_url + a_tag.get("href")
+                                
+                                # Tarih bilgisi
+                                time_tag = a_tag.find("time")
+                                date = time_tag.get_text(strip=True) if time_tag else "Tarih yok"
+                                
+                                # Resim
+                                img_tag = a_tag.find("img")
+                                img_url = None
+                                if img_tag and img_tag.get("src"):
+                                    img_url = self.config.website_url + img_tag.get("src")
+                                
+                                announcement_id = hashlib.md5((title + url).encode()).hexdigest()
+                                
+                                announcements.append({
+                                    'id': announcement_id,
+                                    'title': title,
+                                    'content': title,
+                                    'date': date,
+                                    'url': url,
+                                    'image_url': img_url,
+                                    'type': 'general'
+                                })
+                
+                return announcements
+                
+        except Exception as e:
+            logging.error(f"Web scraping hatası: {e}")
+            return []
+    
+    async def fetch_meal_menu(self) -> Dict:
+        """Yemekhane menüsünü çek"""
+        # Bu kısım okulun yemekhane sayfasına göre özelleştirilmeli
+        try:
+            # Örnek implementation
+            meal_menu = {
+                "bugün": {
+                    "öğle": ["Mercimek çorbası", "Tavuk şiş", "Pilav", "Salata"],
+                    "akşam": ["Domates çorbası", "Et döner", "Bulgur", "Turşu"]
+                },
+                "yarın": {
+                    "öğle": ["Yayla çorbası", "Balık", "Makarna", "Cacık"],
+                    "akşam": ["Tarhana çorbası", "Köfte", "Patates", "Salata"]
+                }
+            }
+            return meal_menu
+        except:
+            return {}
+    
+    async def fetch_shuttle_schedule(self) -> Dict:
+        """Servis saatlerini çek"""
+        try:
+            schedule = {
+                "pazartesi-cuma": [
+                    "07:30 - Kampüse",
+                    "12:00 - Şehir Merkezi", 
+                    "13:00 - Kampüse",
+                    "17:30 - Şehir Merkezi"
+                ],
+                "cumartesi": [
+                    "08:00 - Kampüse",
+                    "17:00 - Şehir Merkezi"
+                ],
+                "pazar": "Servis yok"
+            }
+            return schedule
+        except:
+            return {}
+
+# ===========================================
+# NOTIFICATION MANAGER
+# ===========================================
+
+class NotificationManager:
+    def __init__(self, config: BotConfig):
+        self.config = config
+    
+    async def send_email(self, to_email: str, subject: str, content: str):
+        """E-posta gönder"""
+        try:
+            msg = MIMEMultipart()
+            msg['From'] = self.config.email_user
+            msg['To'] = to_email
+            msg['Subject'] = subject
+            
+            msg.attach(MIMEText(content, 'html', 'utf-8'))
+            
+            server = smtplib.SMTP(self.config.email_host, self.config.email_port)
+            server.starttls()
+            server.login(self.config.email_user, self.config.email_password)
+            server.send_message(msg)
+            server.quit()
+            
+            return True
+        except Exception as e:
+            logging.error(f"E-posta gönderme hatası: {e}")
+            return False
+    
+    async def send_push_notification(self, user_id: int, title: str, body: str):
+        """Push notification gönder"""
+        # Web push notification implementation
+        pass
+    
+    async def send_sms(self, phone: str, message: str):
+        """SMS gönder (Twilio entegrasyonu)"""
+        # SMS implementation
+        pass
+
+# ===========================================
+# ANALYTICS MANAGER
+# ===========================================
+
+class AnalyticsManager:
+    def __init__(self, db: DatabaseManager):
+        self.db = db
+    
+    def track_event(self, event_type: str, user_id: int, event_data: Dict):
+        """Event takip et"""
+        self.db.execute_query(
+            "INSERT INTO analytics (event_type, user_id, event_data) VALUES (?, ?, ?)",
+            (event_type, user_id, json.dumps(event_data))
+        )
+    
+    def get_user_stats(self, user_id: int) -> Dict:
+        """Kullanıcı istatistikleri"""
+        activities = self.db.execute_query(
+            "SELECT activity_type, COUNT(*) FROM user_activities WHERE user_id = ? GROUP BY activity_type",
+            (user_id,)
+        )
+        
+        total_xp = self.db.execute_query(
+            "SELECT SUM(xp_earned) FROM user_activities WHERE user_id = ?",
+            (user_id,)
+        )
+        
+        return {
+            "activities": dict(activities),
+            "total_xp": total_xp[0][0] if total_xp and total_xp[0][0] else 0
+        }
+    
+    def get_bot_stats(self) -> Dict:
+        """Bot genel istatistikleri"""
+        total_users = self.db.execute_query("SELECT COUNT(*) FROM users")[0][0]
+        total_announcements = self.db.execute_query("SELECT COUNT(*) FROM announcements")[0][0]
+        active_users = self.db.execute_query(
+            "SELECT COUNT(*) FROM users WHERE last_active > datetime('now', '-7 days')"
+        )[0][0]
+        
+        return {
+            "total_users": total_users,
+            "total_announcements": total_announcements,
+            "active_users": active_users
+        }
+    
+    async def generate_report(self, report_type: str) -> str:
+        """Rapor oluştur"""
+        if report_type == "weekly":
+            stats = self.get_bot_stats()
+            
+            # Basit bir rapor oluştur
+            report = f"""
+            📊 Haftalık Rapor
+            
+            👥 Toplam Kullanıcı: {stats['total_users']}
+            📢 Toplam Duyuru: {stats['total_announcements']}
+            🔥 Aktif Kullanıcı (7 gün): {stats['active_users']}
+            
+            Rapor tarihi: {datetime.now().strftime('%Y-%m-%d %H:%M')}
+            """
+            
+            return report
+        
+        return "Rapor oluşturulamadı"
+
+# ===========================================
+# DISCORD BOT VIEWS & MODALS
+# ===========================================
+
+class AnnouncementModal(discord.ui.Modal):
+    def __init__(self, bot_instance):
+        super().__init__(title="📢 Yeni Duyuru Oluştur")
+        self.bot = bot_instance
+        
+        self.title_input = discord.ui.TextInput(
+            label="Başlık",
+            placeholder="Duyuru başlığını girin...",
+            max_length=200
+        )
+        
+        self.content_input = discord.ui.TextInput(
+            label="İçerik",
+            style=discord.TextStyle.paragraph,
+            placeholder="Duyuru içeriğini girin...",
+            max_length=2000
+        )
+        
+        self.type_input = discord.ui.TextInput(
+            label="Kategori",
+            placeholder="akademik, sosyal, acil, etkinlik, genel",
+            default="genel",
+            max_length=20
+        )
+        
+        self.add_item(self.title_input)
+        self.add_item(self.content_input) 
+        self.add_item(self.type_input)
+    
+    async def on_submit(self, interaction: discord.Interaction):
+        # Duyuru oluştur
+        announcement_data = {
+            'id': str(uuid.uuid4()),
+            'title': self.title_input.value,
+            'content': self.content_input.value,
+            'type': self.type_input.value,
+            'author_id': interaction.user.id,
+            'priority': 1
+        }
+        
+        # Veritabanına kaydet
+        self.bot.db.add_announcement(announcement_data)
+        
+        # Discord'a gönder
+        await self.bot.post_announcement_to_discord(announcement_data, interaction.channel)
+        
+        # XP ver
+        self.bot.db.add_user_activity(
+            interaction.user.id, 
+            "announcement_created", 
+            f"Created: {self.title_input.value}",
+            25
+        )
+        
+        embed = discord.Embed(
+            title="✅ Duyuru Oluşturuldu!",
+            description=f"**{self.title_input.value}** başlıklı duyuru başarıyla oluşturuldu.",
+            color=discord.Color.green()
+        )
+        
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+class ControlPanelView(discord.ui.View):
+    def __init__(self, bot_instance):
+        super().__init__(timeout=300)
+        self.bot = bot_instance
+    
+    @discord.ui.button(label="📢 Duyuru Oluştur", style=discord.ButtonStyle.primary, emoji="📢")
+    async def create_announcement(self, interaction: discord.Interaction, button: discord.ui.Button):
+        modal = AnnouncementModal(self.bot)
+        await interaction.response.send_modal(modal)
+    
+    @discord.ui.button(label="📊 İstatistikler", style=discord.ButtonStyle.secondary, emoji="📊")
+    async def view_stats(self, interaction: discord.Interaction, button: discord.ui.Button):
+        stats = self.bot.analytics.get_bot_stats()
+        user_stats = self.bot.analytics.get_user_stats(interaction.user.id)
+        
+        embed = discord.Embed(title="📊 Bot İstatistikleri", color=discord.Color.blue())
+        embed.add_field(name="👥 Toplam Kullanıcı", value=stats['total_users'], inline=True)
+        embed.add_field(name="📢 Toplam Duyuru", value=stats['total_announcements'], inline=True)
+        embed.add_field(name="🔥 Aktif Kullanıcı", value=stats['active_users'], inline=True)
+        embed.add_field(name="🌟 Sizin XP", value=user_stats['total_xp'], inline=True)
+        
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+    
+    @discord.ui.button(label="⚙️ Ayarlar", style=discord.ButtonStyle.secondary, emoji="⚙️")
+    async def settings(self, interaction: discord.Interaction, button: discord.ui.Button):
+        embed = discord.Embed(title="⚙️ Bot Ayarları", color=discord.Color.orange())
+        embed.add_field(name="Bildirim Ayarları", value="🔔 Aktif", inline=True)
+        embed.add_field(name="Dil", value="🇹🇷 Türkçe", inline=True)
+        embed.add_field(name="Tema", value="🌙 Koyu", inline=True)
+        
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+    
+    @discord.ui.button(label="👥 Kullanıcılar", style=discord.ButtonStyle.secondary, emoji="👥")
+    async def users(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # Sadece adminler görebilsin
+        user = self.bot.db.get_user(interaction.user.id)
+        if not user or user[4] not in ['admin', 'super_admin']:  # role column
+            await interaction.response.send_message("❌ Bu özellik için yetkiniz yok!", ephemeral=True)
+            return
+        
+        users = self.bot.db.execute_query("SELECT discord_id, username, role, xp_points FROM users LIMIT 10")
+        
+        embed = discord.Embed(title="👥 Kullanıcı Listesi", color=discord.Color.purple())
+        
+        for user_data in users:
+            embed.add_field(
+                name=f"{user_data[1]} ({user_data[2]})", 
+                value=f"XP: {user_data[3]}", 
+                inline=True
+            )
+        
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+class EventCreateModal(discord.ui.Modal):
+    def __init__(self, bot_instance):
+        super().__init__(title="🎉 Etkinlik Oluştur")
+        self.bot = bot_instance
+        
+        self.add_item(discord.ui.TextInput(label="Etkinlik Adı", placeholder="Etkinlik adını girin..."))
+        self.add_item(discord.ui.TextInput(label="Açıklama", style=discord.TextStyle.paragraph, placeholder="Etkinlik açıklaması..."))
+        self.add_item(discord.ui.TextInput(label="Tarih", placeholder="YYYY-MM-DD HH:MM"))
+        self.add_item(discord.ui.TextInput(label="Konum", placeholder="Etkinlik konumu"))
+        self.add_item(discord.ui.TextInput(label="Max Katılımcı", placeholder="0 = sınırsız", default="0"))
+
+# ===========================================
+# MAIN DISCORD BOT CLASS
+# ===========================================
+
+class EnhancedDiscordBot(commands.Bot):
+    def __init__(self, config: BotConfig):
+        intents = discord.Intents.all()
+        super().__init__(command_prefix='!', intents=intents)
+        
+        self.config = config
+        self.db = DatabaseManager()
+        self.ai = AIManager(config.openai_api_key)
+        self.scraper = WebScraper(config)
+        self.notifications = NotificationManager(config)
+        self.analytics = AnalyticsManager(self.db)
+        self.scheduler = AsyncIOScheduler()
+        
+        # Redis connection for caching
+        try:
+            self.redis = redis.from_url(config.redis_url)
+        except:
+            self.redis = None
+        
+        self.load_all_commands()
+        self.start_scheduled_tasks()
+    
+    def load_all_commands(self):
+        """Tüm komutları yükle"""
+        
+        @self.slash_command(name="panel", description="Ana kontrol panelini aç")
+        async def control_panel(interaction: discord.Interaction):
+            embed = discord.Embed(
+                title="🎮 Enhanced Bot Kontrol Paneli",
+                description="Aşağıdaki butonları kullanarak bot özelliklerine erişebilirsiniz.",
+                color=discord.Color.purple()
+            )
+            
+            view = ControlPanelView(self)
+            await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        
+        @self.slash_command(name="duyuru", description="Manuel duyuru oluştur")
+        async def create_announcement(interaction: discord.Interaction):
+            modal = AnnouncementModal(self)
+            await interaction.response.send_modal(modal)
+        
+        @self.slash_command(name="profil", description="Kullanıcı profilini göster")
+        async def profile(interaction: discord.Interaction, user: discord.Member = None):
+            target_user = user or interaction.user
+            
+            # Veritabanından kullanıcı bilgisi
+            user_data = self.db.get_user(target_user.id)
+            if not user_data:
+                self.db.create_user(target_user.id, target_user.display_name)
+                user_data = self.db.get_user(target_user.id)
+            
+            user_stats = self.analytics.get_user_stats(target_user.id)
+            
+            # Level hesapla
+            xp = user_stats['total_xp']
+            level = int(xp / 100) + 1
+            xp_for_next = (level * 100) - xp
+            
+            embed = discord.Embed(
+                title=f"👤 {target_user.display_name} Profili",
+                color=target_user.color
+            )
+            embed.set_thumbnail(url=target_user.avatar.url if target_user.avatar else target_user.default_avatar.url)
+            embed.add_field(name="🌟 Level", value=level, inline=True)
+            embed.add_field(name="⭐ XP", value=f"{xp:,}", inline=True)
+            embed.add_field(name="📈 Sonraki Level'e", value=f"{xp_for_next} XP", inline=True)
+            embed.add_field(name="👥 Rol", value=user_data[4] if user_data else "student", inline=True)
+            embed.add_field(name="📊 Aktiviteler", value=len(user_stats['activities']), inline=True)
+            embed.add_field(name="📅 Kayıt Tarihi", value=target_user.created_at.strftime("%Y-%m-%d"), inline=True)
+            
+            await interaction.response.send_message(embed=embed)
+        
+        @self.slash_command(name="yemekhane", description="Yemekhane menüsünü göster")
+        async def meal_menu(interaction: discord.Interaction):
+            menu = await self.scraper.fetch_meal_menu()
+            
+            embed = discord.Embed(title="🍽️ Yemekhane Menüsü", color=discord.Color.orange())
+            
+            for day, meals in menu.items():
+                if isinstance(meals, dict):
+                    menu_text = ""
+                    for meal_time, foods in meals.items():
+                        menu_text += f"**{meal_time.capitalize()}:**\n"
+                        menu_text += "\n".join(f"• {food}" for food in foods) + "\n\n"
+                    embed.add_field(name=day.capitalize(), value=menu_text, inline=False)
+            
+            await interaction.response.send_message(embed=embed)
+        
+        @self.slash_command(name="servis", description="Servis saatlerini göster")
+        async def shuttle_schedule(interaction: discord.Interaction):
+            schedule = await self.scraper.fetch_shuttle_schedule()
+            
+            embed = discord.Embed(title="🚌 Servis Saatleri", color=discord.Color.blue())
+            
+            for day, times in schedule.items():
+                if isinstance(times, list):
+                    times_text = "\n".join(f"• {time}" for time in times)
+                else:
+                    times_text = times
+                embed.add_field(name=day.capitalize(), value=times_text, inline=False)
+            
+            await interaction.response.send_message(embed=embed)
+        
+        @self.slash_command(name="qr", description="QR kod oluştur")
+        async def generate_qr(interaction: discord.Interaction, text: str):
+            """QR kod oluştur"""
+            try:
+                qr = qrcode.QRCode(version=1, box_size=10, border=5)
+                qr.add_data(text)
+                qr.make(fit=True)
+                
+                img = qr.make_image(fill_color="black", back_color="white")
+                
+                # Resmi bytes'a çevir
+                img_bytes = io.BytesIO()
+                img.save(img_bytes, format='PNG')
+                img_bytes.seek(0)
+                
+                file = discord.File(img_bytes, filename="qr_code.png")
+                
+                embed = discord.Embed(title="📱 QR Kod", description=f"İçerik: {text}")
+                embed.set_image(url="attachment://qr_code.png")
+                
+                await interaction.response.send_message(embed=embed, file=file)
+                
+                # XP ver
+                self.db.add_user_activity(interaction.user.id, "qr_generated", text, 5)
+                
+            except Exception as e:
+                await interaction.response.send_message(f"❌ QR kod oluşturulamadı: {e}", ephemeral=True)
+        
+        @self.slash_command(name="çeviri", description="Metni çevir")
+        async def translate_text(interaction: discord.Interaction, text: str, target_lang: str = "en"):
+            """Metni çevir"""
+            try:
+                translated = await self.ai.translate_text(text, target_lang)
+                
+                embed = discord.Embed(title="🌐 Çeviri", color=discord.Color.green())
+                embed.add_field(name="Orijinal", value=text, inline=False)
+                embed.add_field(name=f"Çeviri ({target_lang})", value=translated, inline=False)
+                
+                await interaction.response.send_message(embed=embed)
+                
+                # XP ver
+                self.db.add_user_activity(interaction.user.id, "translation_used", f"{target_lang}: {text}", 3)
+                
+            except Exception as e:
+                await interaction.response.send_message(f"❌ Çeviri yapılamadı: {e}", ephemeral=True)
+        
+        @self.slash_command(name="özet", description="Metni özetle")
+        async def summarize_text(interaction: discord.Interaction, text: str):
+            """Metni özetle"""
+            try:
+                await interaction.response.defer()
+                
+                summary = await self.ai.summarize_text(text)
+                
+                embed = discord.Embed(title="📝 Metin Özeti", color=discord.Color.blue())
+                embed.add_field(name="Orijinal", value=text[:500] + ("..." if len(text) > 500 else ""), inline=False)
+                embed.add_field(name="Özet", value=summary, inline=False)
+                
+                await interaction.followup.send(embed=embed)
+                
+                # XP ver
+                self.db.add_user_activity(interaction.user.id, "text_summarized", text[:100], 8)
+                
+            except Exception as e:
+                await interaction.followup.send(f"❌ Özet oluşturulamadı: {e}", ephemeral=True)
+        
+        @self.slash_command(name="soru", description="Kampüs asistanına soru sor")
+        async def ask_question(interaction: discord.Interaction, question: str):
+            """AI asistana soru sor"""
+            try:
+                await interaction.response.defer()
+                
+                # Kontext için son duyuruları al
+                announcements = self.db.get_announcements(5)
+                context = "\n".join([f"{ann[1]}: {ann[2]}" for ann in announcements])
+                
+                answer = await self.ai.generate_response(question, context)
+                
+                embed = discord.Embed(title="🤖 Kampüs Asistanı", color=discord.Color.purple())
+                embed.add_field(name="❓ Soru", value=question, inline=False)
+                embed.add_field(name="💬 Cevap", value=answer, inline=False)
+                embed.set_footer(text="AI destekli cevap")
+                
+                await interaction.followup.send(embed=embed)
+                
+                # XP ver
+                self.db.add_user_activity(interaction.user.id, "question_asked", question, 5)
+                
+            except Exception as e:
+                await interaction.followup.send(f"❌ Cevap alınamadı: {e}", ephemeral=True)
+        
+        @self.slash_command(name="etkinlik", description="Yeni etkinlik oluştur")
+        async def create_event(interaction: discord.Interaction):
+            modal = EventCreateModal(self)
+            await interaction.response.send_modal(modal)
+        
+        @self.slash_command(name="rapor", description="Bot raporu oluştur (Admin)")
+        async def generate_report(interaction: discord.Interaction, report_type: str = "weekly"):
+            # Yetki kontrolü
+            user = self.db.get_user(interaction.user.id)
+            if not user or user[4] not in ['admin', 'super_admin']:
+                await interaction.response.send_message("❌ Bu komutu kullanma yetkiniz yok!", ephemeral=True)
+                return
+            
+            await interaction.response.defer()
+            
+            try:
+                report = await self.analytics.generate_report(report_type)
+                
+                embed = discord.Embed(title="📈 Bot Raporu", description=report, color=discord.Color.gold())
+                await interaction.followup.send(embed=embed)
+                
+            except Exception as e:
+                await interaction.followup.send(f"❌ Rapor oluşturulamadı: {e}", ephemeral=True)
+        
+        @self.slash_command(name="backup", description="Veri yedeği al (Super Admin)")
+        async def create_backup(interaction: discord.Interaction):
+            # Super admin kontrolü
+            if interaction.user.id not in self.config.admin_users:
+                await interaction.response.send_message("❌ Bu komutu sadece super adminler kullanabilir!", ephemeral=True)
+                return
+            
+            await interaction.response.defer()
+            
+            try:
+                # Basit backup - tüm tabloları JSON'a çevir
+                backup_data = {
+                    "users": self.db.execute_query("SELECT * FROM users"),
+                    "announcements": self.db.execute_query("SELECT * FROM announcements"),
+                    "events": self.db.execute_query("SELECT * FROM events"),
+                    "user_activities": self.db.execute_query("SELECT * FROM user_activities"),
+                    "backup_date": datetime.now().isoformat()
+                }
+                
+                backup_json = json.dumps(backup_data, indent=2, default=str)
+                
+                # Dosya oluştur
+                backup_file = io.StringIO(backup_json)
+                backup_file.seek(0)
+                
+                file = discord.File(io.BytesIO(backup_json.encode()), filename=f"backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
+                
+                embed = discord.Embed(title="💾 Yedek Oluşturuldu", color=discord.Color.green())
+                embed.add_field(name="Tarih", value=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), inline=True)
+                embed.add_field(name="Boyut", value=f"{len(backup_json)} bytes", inline=True)
+                
+                await interaction.followup.send(embed=embed, file=file)
+                
+            except Exception as e:
+                await interaction.followup.send(f"❌ Yedek oluşturulamadı: {e}", ephemeral=True)
+    
+    async def post_announcement_to_discord(self, announcement_data: dict, channel=None):
+        """Duyuruyu Discord kanalına gönder"""
+        try:
+            target_channel = channel or self.get_channel(int(os.getenv('DISCORD_CHANNEL_ID', '0')))
+            if not target_channel:
+                return False
+            
+            # AI ile özetle
+            summary = await self.ai.summarize_text(announcement_data['content'])
+            
+            # Duygu analizi
+            sentiment = await self.ai.analyze_sentiment(announcement_data['content'])
+            
+            # Embed oluştur
+            embed = discord.Embed(
+                title=announcement_data['title'],
+                description=summary,
+                color=self.get_announcement_color(announcement_data.get('type', 'general')),
+                timestamp=datetime.now(timezone.utc)
+            )
+            
+            if announcement_data.get('image_url'):
+                embed.set_image(url=announcement_data['image_url'])
+            
+            if announcement_data.get('url'):
+                embed.add_field(name="🔗 Detaylar", value=f"[Daha fazla bilgi]({announcement_data['url']})", inline=False)
+            
+            embed.add_field(name="📊 Sentiment", value=sentiment['sentiment'].title(), inline=True)
+            embed.add_field(name="📂 Kategori", value=announcement_data.get('type', 'general').title(), inline=True)
+            embed.set_footer(text="Enhanced School Bot • AI Powered")
+            
+            # Gönder
+            message = await target_channel.send(embed=embed)
+            
+            # Mesaj ID'sini kaydet
+            self.db.execute_query(
+                "UPDATE announcements SET message_id = ?, channel_id = ?, is_published = TRUE WHERE id = ?",
+                (message.id, target_channel.id, announcement_data['id'])
+            )
+            
+            # Analytics
+            self.analytics.track_event("announcement_posted", announcement_data.get('author_id', 0), announcement_data)
+            
+            return True
+            
+        except Exception as e:
+            logging.error(f"Discord'a duyuru gönderme hatası: {e}")
+            return False
+    
+    def get_announcement_color(self, announcement_type: str) -> int:
+        """Duyuru tipine göre renk döndür"""
+        colors = {
+            'akademik': 0x3498db,  # Mavi
+            'sosyal': 0xe74c3c,    # Kırmızı
+            'acil': 0xff0000,      # Parlak kırmızı
+            'etkinlik': 0x9b59b6,  # Mor
+            'genel': 0x95a5a6      # Gri
+        }
+        return colors.get(announcement_type, colors['genel'])
+    
+    def start_scheduled_tasks(self):
+        """Zamanlanmış görevleri başlat"""
+        
+        @tasks.loop(minutes=5)
+        async def check_new_announcements():
+            """Yeni duyuruları kontrol et"""
+            try:
+                await self.scraper.init_session()
+                announcements = await self.scraper.fetch_announcements()
+                
+                # Veritabanındaki mevcut duyuruları al
+                existing_ids = set()
+                existing_announcements = self.db.execute_query("SELECT id FROM announcements")
+                for ann in existing_announcements:
+                    existing_ids.add(ann[0])
+                
+                # Yeni duyuruları bul ve gönder
+                new_count = 0
+                for ann in announcements:
+                    if ann['id'] not in existing_ids:
+                        self.db.add_announcement(ann)
+                        await self.post_announcement_to_discord(ann)
+                        new_count += 1
+                
+                if new_count > 0:
+                    logging.info(f"{new_count} yeni duyuru işlendi")
+                
+            except Exception as e:
+                logging.error(f"Duyuru kontrolü hatası: {e}")
+        
+        @tasks.loop(hours=24)
+        async def daily_tasks():
+            """Günlük görevler"""
+            try:
+                # Haftalık rapor oluştur (Pazartesi)
+                if datetime.now().weekday() == 0:  # Pazartesi
+                    report = await self.analytics.generate_report("weekly")
+                    
+                    # Admin kanalına gönder
+                    admin_channel = self.get_channel(int(os.getenv('LOG_CHANNEL_ID', '0')))
+                    if admin_channel:
+                        embed = discord.Embed(title="📈 Haftalık Rapor", description=report, color=discord.Color.gold())
+                        await admin_channel.send(embed=embed)
+                
+                # Eski verileri temizle (90 günden eski)
+                cutoff_date = datetime.now() - timedelta(days=90)
+                self.db.execute_query(
+                    "DELETE FROM analytics WHERE timestamp < ?",
+                    (cutoff_date.isoformat(),)
+                )
+                
+                logging.info("Günlük görevler tamamlandı")
+                
+            except Exception as e:
+                logging.error(f"Günlük görevler hatası: {e}")
+        
+        @tasks.loop(minutes=1)
+        async def scheduled_announcements():
+            """Zamanlanmış duyuruları kontrol et ve gönder"""
+            try:
+                now = datetime.now(timezone.utc)
+                scheduled = self.db.execute_query(
+                    """SELECT * FROM announcements 
+                       WHERE scheduled_time <= ? AND is_published = FALSE AND scheduled_time IS NOT NULL""",
+                    (now.isoformat(),)
+                )
+                
+                for ann_data in scheduled:
+                    announcement = {
+                        'id': ann_data[0],
+                        'title': ann_data[1],
+                        'content': ann_data[2],
+                        'type': ann_data[3],
+                        'url': ann_data[8],
+                        'image_url': ann_data[9]
+                    }
+                    
+                    success = await self.post_announcement_to_discord(announcement)
+                    if success:
+                        logging.info(f"Zamanlanmış duyuru gönderildi: {announcement['title']}")
+                
+            except Exception as e:
+                logging.error(f"Zamanlanmış duyuru hatası: {e}")
+        
+        # Görevleri başlat
+        check_new_announcements.start()
+        daily_tasks.start()
+        scheduled_announcements.start()
+    
+    async def on_ready(self):
+        """Bot hazır olduğunda"""
+        print(f'{self.user} olarak giriş yapıldı!')
+        print(f'Bot {len(self.guilds)} sunucuda aktif')
+        
+        # Bot durumunu ayarla
+        activity = discord.Activity(type=discord.ActivityType.watching, name="📢 Duyurular | /panel")
+        await self.change_presence(activity=activity)
+        
+        # Veritabanını kontrol et
+        try:
+            self.db.get_announcements(1)
+            print("✅ Veritabanı bağlantısı başarılı")
+        except Exception as e:
+            print(f"❌ Veritabanı hatası: {e}")
+    
+    async def on_member_join(self, member):
+        """Yeni üye katıldığında"""
+        try:
+            # Veritabanına kullanıcı ekle
+            self.db.create_user(member.id, member.display_name)
+            
+            # Hoş geldin mesajı
+            welcome_channel = self.get_channel(int(os.getenv('WELCOME_CHANNEL_ID', '0')))
+            if welcome_channel:
+                embed = discord.Embed(
+                    title=f"👋 Hoş Geldin {member.display_name}!",
+                    description="Kampüs botuna hoş geldin! /panel komutu ile özelliklerimizi keşfedebilirsin.",
+                    color=discord.Color.purple()
+                )
+                embed.set_thumbnail(url=member.avatar.url if member.avatar else member.default_avatar.url)
+                embed.add_field(name="🎮 Komutlar", value="Bot komutlarını görmek için `/` yazın!", inline=False)
+                embed.add_field(name="🌟 XP Sistemi", value="Aktivitelerinizle XP kazanın ve seviye atlayın!", inline=False)
+                embed.set_footer(text="Enhanced School Bot")
+                
+                await welcome_channel.send(embed=embed)
+            
+            # Analytics
+            self.analytics.track_event("member_joined", member.id, {"username": member.display_name})
+            
+        except Exception as e:
+            logging.error(f"Üye katılma hatası: {e}")
+    
+    async def on_message(self, message):
+        """Mesaj alındığında"""
+        if message.author.bot:
+            return
+        
+        # Kullanıcı aktivitesi kaydet
+        if message.guild:
+            try:
+                # Kullanıcıyı veritabanında kontrol et
+                user = self.db.get_user(message.author.id)
+                if not user:
+                    self.db.create_user(message.author.id, message.author.display_name)
+                
+                # Mesaj aktivitesi kaydet
+                self.db.add_user_activity(message.author.id, "message_sent", message.content[:100], 1)
+                
+                # Son aktiviteyi güncelle
+                self.db.execute_query(
+                    "UPDATE users SET last_active = CURRENT_TIMESTAMP WHERE discord_id = ?",
+                    (message.author.id,)
+                )
+                
+            except Exception as e:
+                logging.error(f"Mesaj işleme hatası: {e}")
+        
+        await self.process_commands(message)
+
+# ===========================================
+# MODERN WEB DASHBOARD
+# ===========================================
+
+class WebDashboard:
+    def __init__(self, bot_instance):
+        self.bot = bot_instance
+        self.app = Flask(__name__)
+        self.app.secret_key = os.urandom(24)
+        self.socketio = SocketIO(self.app, cors_allowed_origins="*")
+        
+        self.setup_routes()
+        self.setup_websockets()
+    
+    def setup_routes(self):
+        """Web rotalarını ayarla"""
+        
+        @self.app.route('/')
+        def index():
+            return render_template_string(self.get_dashboard_template())
+        
+        @self.app.route('/api/stats')
+        def api_stats():
+            """API endpoint - istatistikler"""
+            try:
+                stats = self.bot.analytics.get_bot_stats()
+                return jsonify({
+                    "success": True,
+                    "data": stats
+                })
+            except Exception as e:
+                return jsonify({"success": False, "error": str(e)})
+        
+        @self.app.route('/api/announcements')
+        def api_announcements():
+            """API endpoint - duyurular"""
+            try:
+                announcements = self.bot.db.get_announcements(20)
+                formatted_announcements = []
+                
+                for ann in announcements:
+                    formatted_announcements.append({
+                        "id": ann[0],
+                        "title": ann[1],
+                        "content": ann[2],
+                        "type": ann[3],
+                        "created_at": ann[11],
+                        "view_count": ann[14]
+                    })
+                
+                return jsonify({
+                    "success": True,
+                    "data": formatted_announcements
+                })
+            except Exception as e:
+                return jsonify({"success": False, "error": str(e)})
+        
+        @self.app.route('/api/users')
+        def api_users():
+            """API endpoint - kullanıcılar (sadece adminler)"""
+            # Bu gerçek uygulamada authentication gerektirir
+            try:
+                users = self.bot.db.execute_query("SELECT discord_id, username, role, xp_points, created_at FROM users LIMIT 100")
+                formatted_users = []
+                
+                for user in users:
+                    formatted_users.append({
+                        "discord_id": user[0],
+                        "username": user[1],
+                        "role": user[2],
+                        "xp_points": user[3],
+                        "created_at": user[4]
+                    })
+                
+                return jsonify({
+                    "success": True,
+                    "data": formatted_users
+                })
+            except Exception as e:
+                return jsonify({"success": False, "error": str(e)})
+        
+        @self.app.route('/api/create_announcement', methods=['POST'])
+        def api_create_announcement():
+            """API endpoint - duyuru oluştur"""
+            try:
+                data = request.get_json()
+                
+                announcement_data = {
+                    'id': str(uuid.uuid4()),
+                    'title': data.get('title'),
+                    'content': data.get('content'),
+                    'type': data.get('type', 'general'),
+                    'author_id': data.get('author_id', 0),
+                    'priority': data.get('priority', 1),
+                    'tags': data.get('tags', ''),
+                    'scheduled_time': data.get('scheduled_time')
+                }
+                
+                # Veritabanına kaydet
+                self.bot.db.add_announcement(announcement_data)
+                
+                # Hemen gönder (eğer zamanlanmamışsa)
+                if not announcement_data.get('scheduled_time'):
+                    asyncio.create_task(self.bot.post_announcement_to_discord(announcement_data))
+                
+                return jsonify({
+                    "success": True,
+                    "message": "Duyuru oluşturuldu",
+                    "announcement_id": announcement_data['id']
+                })
+                
+            except Exception as e:
+                return jsonify({"success": False, "error": str(e)})
+    
+    def setup_websockets(self):
+        """WebSocket bağlantılarını ayarla"""
+        
+        @self.socketio.on('connect')
+        def handle_connect():
+            print('Web dashboard bağlantısı kuruldu')
+            emit('status', {'message': 'Bağlantı başarılı'})
+        
+        @self.socketio.on('disconnect')
+        def handle_disconnect():
+            print('Web dashboard bağlantısı kesildi')
+        
+        @self.socketio.on('request_stats')
+        def handle_stats_request():
+            """Canlı istatistik talep et"""
+            try:
+                stats = self.bot.analytics.get_bot_stats()
+                emit('stats_update', stats)
+            except Exception as e:
+                emit('error', {'message': str(e)})
+    
+    def get_dashboard_template(self):
+        """Modern dashboard HTML template'i"""
+        return '''
+        <!DOCTYPE html>
+        <html lang="tr">
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Enhanced Discord Bot - Dashboard</title>
+            <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.4/socket.io.js"></script>
+            <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
+            <style>
+                * {
+                    margin: 0;
+                    padding: 0;
+                    box-sizing: border-box;
+                }
+                
+                body {
+                    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+                    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                    min-height: 100vh;
+                    color: white;
+                }
+                
+                .dashboard {
+                    max-width: 1400px;
+                    margin: 0 auto;
+                    padding: 20px;
+                }
+                
+                .header {
+                    text-align: center;
+                    margin-bottom: 30px;
+                }
+                
+                .header h1 {
+                    font-size: 2.5rem;
+                    margin-bottom: 10px;
+                    text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+                }
+                
+                .stats-grid {
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+                    gap: 20px;
+                    margin-bottom: 30px;
+                }
+                
+                .stat-card {
+                    background: rgba(255, 255, 255, 0.1);
+                    backdrop-filter: blur(10px);
+                    border-radius: 15px;
+                    padding: 20px;
+                    text-align: center;
+                    border: 1px solid rgba(255, 255, 255, 0.2);
+                    transition: transform 0.3s ease;
+                }
+                
+                .stat-card:hover {
+                    transform: translateY(-5px);
+                }
+                
+                .stat-number {
+                    font-size: 2rem;
+                    font-weight: bold;
+                    color: #ffd700;
+                }
+                
+                .stat-label {
+                    font-size: 0.9rem;
+                    opacity: 0.8;
+                    margin-top: 5px;
+                }
+                
+                .content-grid {
+                    display: grid;
+                    grid-template-columns: 1fr 1fr;
+                    gap: 30px;
+                }
+                
+                .content-section {
+                    background: rgba(255, 255, 255, 0.1);
+                    backdrop-filter: blur(10px);
+                    border-radius: 15px;
+                    padding: 25px;
+                    border: 1px solid rgba(255, 255, 255, 0.2);
+                }
+                
+                .section-title {
+                    font-size: 1.3rem;
+                    margin-bottom: 15px;
+                    color: #ffd700;
+                }
+                
+                .announcement-item {
+                    background: rgba(255, 255, 255, 0.05);
+                    border-radius: 10px;
+                    padding: 15px;
+                    margin-bottom: 10px;
+                    border-left: 4px solid #ffd700;
+                }
+                
+                .announcement-title {
+                    font-weight: bold;
+                    margin-bottom: 5px;
+                }
+                
+                .announcement-date {
+                    font-size: 0.8rem;
+                    opacity: 0.7;
+                }
+                
+                .user-item {
+                    background: rgba(255, 255, 255, 0.05);
+                    border-radius: 8px;
+                    padding: 10px;
+                    margin-bottom: 8px;
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                }
+                
+                .status-indicator {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 50%;
+                    background: #4ade80;
+                    animation: pulse 2s infinite;
+                }
+                
+                @keyframes pulse {
+                    0%, 100% { opacity: 1; }
+                    50% { opacity: 0.5; }
+                }
+                
+                .chart-container {
+                    position: relative;
+                    height: 300px;
+                    margin-top: 20px;
+                }
+                
+                @media (max-width: 768px) {
+                    .content-grid {
+                        grid-template-columns: 1fr;
+                    }
+                    
+                    .header h1 {
+                        font-size: 2rem;
+                    }
+                }
+            </style>
+        </head>
+        <body>
+            <div class="dashboard">
+                <div class="header">
+                    <h1>🤖 Enhanced Discord Bot</h1>
+                    <p>Modern Kampüs Yönetim Sistemi</p>
+                    <div class="status-indicator" id="connectionStatus"></div>
+                </div>
+                
+                <div class="stats-grid" id="statsGrid">
+                    <div class="stat-card">
+                        <div class="stat-number" id="totalUsers">-</div>
+                        <div class="stat-label">👥 Toplam Kullanıcı</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-number" id="totalAnnouncements">-</div>
+                        <div class="stat-label">📢 Toplam Duyuru</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-number" id="activeUsers">-</div>
+                        <div class="stat-label">🔥 Aktif Kullanıcı</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-number" id="systemUptime">99.9%</div>
+                        <div class="stat-label">⚡ Sistem Çalışma</div>
+                    </div>
+                </div>
+                
+                <div class="content-grid">
+                    <div class="content-section">
+                        <h3 class="section-title">📢 Son Duyurular</h3>
+                        <div id="recentAnnouncements">
+                            <div class="announcement-item">
+                                <div class="announcement-title">Yükleniyor...</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="content-section">
+                        <h3 class="section-title">👥 Aktif Kullanıcılar</h3>
+                        <div id="activeUsersList">
+                            <div class="user-item">
+                                <span>Yükleniyor...</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="content-section">
+                    <h3 class="section-title">📊 Sistem Analitikleri</h3>
+                    <div class="chart-container">
+                        <canvas id="analyticsChart"></canvas>
+                    </div>
+                </div>
+            </div>
+            
+            <script>
+                // WebSocket bağlantısı
+                const socket = io();
+                
+                socket.on('connect', function() {
+                    console.log('Dashboard bağlandı');
+                    document.getElementById('connectionStatus').style.background = '#4ade80';
+                    loadDashboardData();
+                });
+                
+                socket.on('disconnect', function() {
+                    console.log('Dashboard bağlantısı kesildi');
+                    document.getElementById('connectionStatus').style.background = '#ef4444';
+                });
+                
+                socket.on('stats_update', function(data) {
+                    updateStats(data);
+                });
+                
+                // Dashboard verilerini yükle
+                async function loadDashboardData() {
+                    try {
+                        // İstatistikleri yükle
+                        const statsResponse = await fetch('/api/stats');
+                        const statsData = await statsResponse.json();
+                        if (statsData.success) {
+                            updateStats(statsData.data);
+                        }
+                        
+                        // Duyuruları yükle
+                        const announcementsResponse = await fetch('/api/announcements');
+                        const announcementsData = await announcementsResponse.json();
+                        if (announcementsData.success) {
+                            updateAnnouncements(announcementsData.data);
+                        }
+                        
+                        // Kullanıcıları yükle
+                        const usersResponse = await fetch('/api/users');
+                        const usersData = await usersResponse.json();
+                        if (usersData.success) {
+                            updateUsers(usersData.data);
+                        }
+                        
+                        // Grafik oluştur
+                        createAnalyticsChart();
+                        
+                    } catch (error) {
+                        console.error('Veri yükleme hatası:', error);
+                    }
+                }
+                
+                // İstatistikleri güncelle
+                function updateStats(data) {
+                    document.getElementById('totalUsers').textContent = data.total_users || '-';
+                    document.getElementById('totalAnnouncements').textContent = data.total_announcements || '-';
+                    document.getElementById('activeUsers').textContent = data.active_users || '-';
+                }
+                
+                // Duyuruları güncelle
+                function updateAnnouncements(announcements) {
+                    const container = document.getElementById('recentAnnouncements');
+                    container.innerHTML = '';
+                    
+                    announcements.slice(0, 5).forEach(announcement => {
+                        const item = document.createElement('div');
+                        item.className = 'announcement-item';
+                        item.innerHTML = `
+                            <div class="announcement-title">${announcement.title}</div>
+                            <div class="announcement-date">${new Date(announcement.created_at).toLocaleDateString('tr-TR')}</div>
+                        `;
+                        container.appendChild(item);
+                    });
+                }
+                
+                // Kullanıcıları güncelle
+                function updateUsers(users) {
+                    const container = document.getElementById('activeUsersList');
+                    container.innerHTML = '';
+                    
+                    users.slice(0, 8).forEach(user => {
+                        const item = document.createElement('div');
+                        item.className = 'user-item';
+                        item.innerHTML = `
+                            <span>${user.username}</span>
+                            <span>${user.xp_points} XP</span>
+                        `;
+                        container.appendChild(item);
+                    });
+                }
+                
+                // Analytics grafiğini oluştur
+                function createAnalyticsChart() {
+                    const ctx = document.getElementById('analyticsChart').getContext('2d');
+                    
+                    // Örnek veri (gerçek uygulamada API'den alınacak)
+                    const data = {
+                        labels: ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran'],
+                        datasets: [{
+                            label: 'Duyuru Sayısı',
+                            data: [12, 19, 3, 5, 2, 3],
+                            borderColor: '#ffd700',
+                            backgroundColor: 'rgba(255, 215, 0, 0.1)',
+                            tension: 0.4
+                        }, {
+                            label: 'Aktif Kullanıcı',
+                            data: [7, 11, 5, 8, 3, 7],
+                            borderColor: '#4ade80',
+                            backgroundColor: 'rgba(74, 222, 128, 0.1)',
+                            tension: 0.4
+                        }]
+                    };
+                    
+                    new Chart(ctx, {
+                        type: 'line',
+                        data: data,
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: {
+                                    labels: {
+                                        color: 'white'
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: {
+                                    ticks: {
+                                        color: 'white'
+                                    },
+                                    grid: {
+                                        color: 'rgba(255, 255, 255, 0.1)'
+                                    }
+                                },
+                                y: {
+                                    ticks: {
+                                        color: 'white'
+                                    },
+                                    grid: {
+                                        color: 'rgba(255, 255, 255, 0.1)'
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+                
+                // Otomatik güncelleme (30 saniyede bir)
+                setInterval(() => {
+                    socket.emit('request_stats');
+                }, 30000);
+                
+            </script>
+        </body>
+        </html>
+        '''
+    
+    def run(self, host='0.0.0.0', port=8080, debug=False):
+        """Web dashboard'u başlat"""
+        self.socketio.run(self.app, host=host, port=port, debug=debug)
+
+# ===========================================
+# GAMIFICATION SYSTEM
+# ===========================================
+
+class GamificationSystem:
+    def __init__(self, db: DatabaseManager):
+        self.db = db
+        
+        # XP değerleri
+        self.xp_rewards = {
+            'message_sent': 1,
+            'announcement_created': 25,
+            'event_created': 20,
+            'question_asked': 5,
+            'translation_used': 3,
+            'qr_generated': 5,
+            'text_summarized': 8,
+            'daily_login': 10,
+            'profile_completed': 50
+        }
+        
+        # Başarı rozetleri
+        self.achievements = {
+            'first_message': {'name': '📝 İlk Mesaj', 'description': 'İlk mesajınızı gönderin', 'xp': 10},
+            'social_butterfly': {'name': '🦋 Sosyal Kelebek', 'description': '100 mesaj gönderin', 'xp': 100},
+            'announcer': {'name': '📢 Duyuru Uzmanı', 'description': '10 duyuru oluşturun', 'xp': 200},
+            'helper': {'name': '🤝 Yardımcı', 'description': '50 kişiye yardım edin', 'xp': 150},
+            'early_bird': {'name': '🐦 Erken Kuş', 'description': '7 gün üst üste giriş yapın', 'xp': 100},
+            'scholar': {'name': '🎓 Bilgin', 'description': '100 soru sorun', 'xp': 250}
+        }
+    
+    def calculate_level(self, xp: int) -> int:
+        """XP'den level hesapla"""
+        return int(xp / 100) + 1
+    
+    def xp_for_next_level(self, current_xp: int) -> int:
+        """Sonraki level için gereken XP"""
+        current_level = self.calculate_level(current_xp)
+        next_level_xp = current_level * 100
+        return next_level_xp - current_xp
+    
+    def check_achievements(self, user_id: int) -> List[str]:
+        """Kullanıcının yeni kazandığı rozetleri kontrol et"""
+        new_achievements = []
+        
+        # Kullanıcı aktivitelerini al
+        activities = self.db.execute_query(
+            "SELECT activity_type, COUNT(*) FROM user_activities WHERE user_id = ? GROUP BY activity_type",
+            (user_id,)
+        )
+        
+        activity_counts = dict(activities)
+        
+        # Rozet kontrolü
+        if 'message_sent' in activity_counts:
+            if activity_counts['message_sent'] == 1:
+                new_achievements.append('first_message')
+            elif activity_counts['message_sent'] >= 100:
+                new_achievements.append('social_butterfly')
+        
+        if 'announcement_created' in activity_counts and activity_counts['announcement_created'] >= 10:
+            new_achievements.append('announcer')
+        
+        if 'question_asked' in activity_counts and activity_counts['question_asked'] >= 100:
+            new_achievements.append('scholar')
+        
+        return new_achievements
+    
+    async def award_achievement(self, bot, user_id: int, achievement_key: str):
+        """Rozet ver"""
+        achievement = self.achievements.get(achievement_key)
+        if not achievement:
+            return
+        
+        # Rozeti veritabanına kaydet
+        self.db.add_user_activity(
+            user_id, 
+            'achievement_earned', 
+            achievement_key, 
+            achievement['xp']
+        )
+        
+        # Discord'da bildirim gönder
+        try:
+            user = await bot.fetch_user(user_id)
+            embed = discord.Embed(
+                title="🏆 Rozet Kazandınız!",
+                description=f"**{achievement['name']}**\n{achievement['description']}",
+                color=discord.Color.gold()
+            )
+            embed.add_field(name="🌟 Bonus XP", value=f"+{achievement['xp']} XP", inline=True)
+            
+            await user.send(embed=embed)
+        except:
+            pass
+
+# ===========================================
+# CAMPUS SERVICES INTEGRATION
+# ===========================================
+
+class CampusServices:
+    def __init__(self, db: DatabaseManager):
+        self.db = db
+    
+    async def get_library_status(self) -> Dict:
+        """Kütüphane durumu"""
+        return {
+            "is_open": True,
+            "hours": "08:00 - 22:00",
+            "available_seats": 45,
+            "total_seats": 120,
+            "popular_books": [
+                "Python Programming",
+                "Data Structures",
+                "Machine Learning",
+                "Web Development"
+            ]
+        }
+    
+    async def get_gym_schedule(self) -> Dict:
+        """Spor salonu programı"""
+        return {
+            "current_status": "open",
+            "today_classes": [
+                {"time": "09:00", "class": "Yoga", "instructor": "Ayşe Hoca"},
+                {"time": "11:00", "class": "Pilates", "instructor": "Mehmet Hoca"},
+                {"time": "14:00", "class": "Fitness", "instructor": "Fatma Hoca"},
+                {"time": "16:00", "class": "Aerobik", "instructor": "Ali Hoca"}
+            ],
+            "equipment_status": {
+                "treadmill": "available",
+                "weights": "busy",
+                "basketball_court": "available"
+            }
+        }
+    
+    async def get_parking_info(self) -> Dict:
+        """Park yeri bilgisi"""
+        return {
+            "total_spots": 200,
+            "available_spots": 45,
+            "zones": {
+                "A_zone": {"total": 50, "available": 12},
+                "B_zone": {"total": 75, "available": 20},
+                "C_zone": {"total": 75, "available": 13}
+            },
+            "pricing": {
+                "hourly": "2 TL",
+                "daily": "15 TL",
+                "monthly": "200 TL"
+            }
+        }
+    
+    async def get_cafeteria_queue(self) -> Dict:
+        """Kafeterya sırası"""
+        return {
+            "current_wait_time": "5 dakika",
+            "queue_length": 12,
+            "popular_items": [
+                {"item": "Döner", "price": "15 TL", "available": True},
+                {"item": "Pizza", "price": "20 TL", "available": True},
+                {"item": "Salata", "price": "12 TL", "available": False},
+                {"item": "Çorba", "price": "8 TL", "available": True}
+            ]
+        }
+
+# ===========================================
+# STUDY GROUPS SYSTEM
+# ===========================================
+
+class StudyGroupsManager:
+    def __init__(self, db: DatabaseManager):
+        self.db = db
+    
+    def create_study_group(self, name: str, subject: str, creator_id: int, description: str = ""):
+        """Çalışma grubu oluştur"""
+        group_id = str(uuid.uuid4())
+        self.db.execute_query(
+            """INSERT INTO study_groups (id, name, subject, description, creator_id)
+               VALUES (?, ?, ?, ?, ?)""",
+            (group_id, name, subject, description, creator_id)
+        )
+        return group_id
+    
+    def join_study_group(self, group_id: str, user_id: int):
+        """Çalışma grubuna katıl"""
+        # Önce grup kapasitesini kontrol et
+        group = self.db.execute_query(
+            "SELECT max_members, current_members FROM study_groups WHERE id = ?",
+            (group_id,)
+        )
+        
+        if group and group[0][1] < group[0][0]:  # current_members < max_members
+            self.db.execute_query(
+                "UPDATE study_groups SET current_members = current_members + 1 WHERE id = ?",
+                (group_id,)
+            )
+            return True
+        return False
+    
+    def get_study_groups(self, limit: int = 20):
+        """Aktif çalışma gruplarını getir"""
+        return self.db.execute_query(
+            "SELECT * FROM study_groups WHERE is_active = TRUE ORDER BY created_at DESC LIMIT ?",
+            (limit,)
+        )
+
+# ===========================================
+# MAIN APPLICATION
+# ===========================================
+
+def main():
+    """Ana uygulama başlangıcı"""
+    
+    # Logging ayarla
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s',
+        handlers=[
+            logging.FileHandler('bot.log'),
+            logging.StreamHandler()
+        ]
+    )
+    
+    # Konfigürasyon yükle
+    config = BotConfig.from_env()
+    
+    if not config.discord_token:
+        logging.error("DISCORD_TOKEN environment variable bulunamadı!")
+        return
+    
+    # Bot örneği oluştur
+    bot = EnhancedDiscordBot(config)
+    
+    # Web dashboard'u ayrı thread'de başlat
+    def start_web_dashboard():
+        dashboard = WebDashboard(bot)
+        dashboard.run(host='0.0.0.0', port=8080, debug=False)
+    
+    web_thread = threading.Thread(target=start_web_dashboard, daemon=True)
+    web_thread.start()
+    
+    logging.info("Enhanced Discord Bot başlatılıyor...")
+    logging.info(f"Web Dashboard: http://localhost:8080")
+    
+    try:
+        # Bot'u başlat
+        bot.run(config.discord_token)
+    except KeyboardInterrupt:
+        logging.info("Bot manuel olarak durduruldu")
+    except Exception as e:
+        logging.error(f"Bot başlatma hatası: {e}")
+    finally:
+        # Temizlik
+        asyncio.run(bot.scraper.close_session())
+        logging.info("Bot kapatıldı")
+
+if __name__ == "__main__":
+    main()
+
+# ===========================================
+# ENVIRONMENT VARIABLES EXAMPLE (.env file)
+# ===========================================
+"""
+# .env dosyası örneği:
+
+DISCORD_TOKEN=your_discord_bot_token
+OPENAI_API_KEY=your_openai_api_key
+DATABASE_URL=sqlite:///enhanced_bot.db
+REDIS_URL=redis://localhost:6379
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=587
+EMAIL_USER=your_email@gmail.com
+EMAIL_PASSWORD=your_email_password
+WEBSITE_URL=https://antalya.edu.tr/tr/duyurular
+WEBHOOK_URL=https://your-webhook-url.com
+ADMIN_USERS=606008742340853761,123456789012345678
+DISCORD_CHANNEL_ID=1413598653360246946
+WELCOME_CHANNEL_ID=1413598653360246946
+LOG_CHANNEL_ID=1413598653360246946
+CHECK_INTERVAL_MINUTES=5
+"""
+
+# ===========================================
+# REQUIREMENTS.TXT
+# ===========================================
+"""
+discord.py>=2.3.0
+aiohttp>=3.8.0
+beautifulsoup4>=4.11.0
+openai>=1.0.0
+flask>=2.3.0
+flask-socketio>=5.3.0
+redis>=4.5.0
+sqlite3
+requests>=2.28.0
+schedule>=1.2.0
+googletrans==4.0.0rc1
+nltk>=3.8.0
+textblob>=0.17.1
+geopy>=2.3.0
+pytz>=2023.3
+apscheduler>=3.10.0
+bcrypt>=4.0.0
+pyjwt>=2.6.0
+matplotlib>=3.7.0
+seaborn>=0.12.0
+pandas>=2.0.0
+reportlab>=4.0.0
+qrcode[pil]>=7.4.0
+opencv-python>=4.8.0
+Pillow>=10.0.0
+python-dotenv>=1.0.0
+"""
+
+bu kodu py şeklinde replit için düzenler misin
